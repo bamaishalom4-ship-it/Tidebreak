@@ -1,0 +1,19 @@
+{
+  "name": "tidebreak",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Tidebreak — mobile-first 3D arcade jet-ski racing game for the browser (Phase 1)",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5173",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 4173",
+    "test": "node --test tests/*.test.js"
+  },
+  "dependencies": {
+    "three": "^0.172.0"
+  },
+  "devDependencies": {
+    "vite": "^6.0.0"
+  }
+}

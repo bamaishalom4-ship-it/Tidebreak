@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#073b66" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <title>Tidebreak</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <canvas id="game-canvas" aria-label="Tidebreak 3D ocean racing viewport"></canvas>
+
+    <!-- Start Screen Overlay -->
+    <div id="start-screen" class="start-screen" role="dialog" aria-modal="true" aria-labelledby="game-title">
+      <div class="start-card">
+        <div class="title-badge">ARCADE WAVE RUNNER</div>
+        <h1 id="game-title" class="game-title">
+          <span class="title-main">TIDEBREAK</span>
+        </h1>
+        <p class="start-tagline">Carve the swell. Hit the boost. Own the bay.</p>
+
+        <button id="play-btn" class="play-btn" type="button">
+          <span class="play-btn-icon" aria-hidden="true">&#9654;</span>
+          <span class="play-btn-label">PLAY</span>
+        </button>
+
+        <div class="controls-hints" aria-label="Controls">
+          <div class="hint-pill">
+            <span class="hint-tag">TOUCH</span>
+            <span class="hint-text">Drag left to steer &bull; Boost &amp; Trick right</span>
+          </div>
+          <div class="hint-pill">
+            <span class="hint-tag">KEYS</span>
+            <span class="hint-text">A/D or &larr;/&rarr; steer &bull; Shift boost &bull; Space trick</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Gameplay HUD (hidden until Play is clicked) -->
+    <div id="hud" class="hud is-hidden" aria-hidden="true">
+      <!-- Top Telemetry Bar -->
+      <header class="hud-top">
+        <div class="hud-panel speed-panel" aria-label="Speed">
+          <div class="speed-readout">
+            <span id="speed-value" class="speed-value">0</span>
+            <span class="speed-unit">KM/H</span>
+          </div>
+        </div>
+
+        <div class="hud-panel boost-panel" data-state="ready" aria-label="Boost meter">
+          <div class="boost-header">
+            <span class="boost-label">BOOST</span>
+            <span id="boost-status" class="boost-status" data-state="ready">READY</span>
+          </div>
+          <div class="boost-track">
+            <div id="boost-bar-fill" class="boost-bar-fill" data-state="ready" style="width: 100%"></div>
+          </div>
+        </div>
+      </header>
+
+      <!-- Bottom Thumb Controls -->
+      <div class="hud-controls">
+        <!-- Left Thumb: Tilt Toggle + Steering Drag Zone -->
+        <div class="control-cluster control-left">
+          <button
+            id="tilt-btn"
+            class="tilt-btn"
+            type="button"
+            aria-pressed="false"
+            aria-label="Toggle tilt steering"
+          >
+            <span class="tilt-dot" aria-hidden="true"></span>
+            <span class="tilt-label">TILT: OFF</span>
+          </button>
+
+          <div
+            id="steer-zone"
+            class="steer-zone"
+            role="slider"
+            aria-label="Steering"
+            aria-valuemin="-100"
+            aria-valuemax="100"
+            aria-valuenow="0"
+          >
+            <div class="steer-track" aria-hidden="true">
+              <span class="steer-arrow steer-arrow-left">&lsaquo;</span>
+              <span class="steer-center-mark"></span>
+              <span class="steer-arrow steer-arrow-right">&rsaquo;</span>
+            </div>
+            <div id="steer-knob" class="steer-knob" aria-hidden="true">
+              <span class="steer-knob-core"></span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right Thumb: Trick & Boost Buttons -->
+        <div class="control-cluster control-right">
+          <button id="trick-btn" class="action-btn trick-btn" type="button" aria-label="Trick">
+            <span class="action-btn-title">TRICK</span>
+            <span class="action-btn-sub">SPACE</span>
+          </button>
+
+          <button
+            id="boost-btn"
+            class="action-btn boost-btn"
+            type="button"
+            data-state="ready"
+            aria-label="Boost"
+          >
+            <span class="boost-ring" aria-hidden="true"></span>
+            <span class="action-btn-title">BOOST</span>
+            <span class="action-btn-sub">SHIFT</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Portrait Orientation Lock Overlay -->
+    <div id="rotate-overlay" class="rotate-overlay" role="alert" aria-live="polite">
+      <div class="rotate-card">
+        <div class="rotate-icon" aria-hidden="true">
+          <div class="phone-outline">
+            <span class="phone-notch"></span>
+          </div>
+        </div>
+        <h2 class="rotate-title">Rotate your phone</h2>
+        <p class="rotate-subtitle">Tidebreak is built for landscape racing.</p>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
