@@ -211,7 +211,7 @@ function packWaveUniforms(waves) {
  * Creates the endless snapped ocean mesh and lightweight custom ShaderMaterial.
  *
  * @param {typeof CONFIG} [config]
- * @returns {{ mesh: THREE.Mesh, material: THREE.ShaderMaterial, update: (time: number, jetSkiState?: object) => void }}
+ * @returns {{ mesh: THREE.Mesh, material: THREE.ShaderMaterial, update: (time: number, jetSkiState?: object) => void, applyTheme: (waterTheme?: object, sceneTheme?: object) => void }}
  */
 export function createWater(config = CONFIG) {
   const waterCfg = config.water || CONFIG.water;
@@ -275,5 +275,51 @@ export function createWater(config = CONFIG) {
     }
   }
 
-  return { mesh, material, update };
+  function applyTheme(waterTheme, sceneTheme) {
+    if (waterTheme) {
+      if (waterTheme.deepColor !== undefined) {
+        material.uniforms.uDeepColor.value.set(waterTheme.deepColor);
+      }
+      if (waterTheme.shallowColor !== undefined) {
+        material.uniforms.uShallowColor.value.set(waterTheme.shallowColor);
+      }
+      if (waterTheme.foamColor !== undefined) {
+        material.uniforms.uFoamColor.value.set(waterTheme.foamColor);
+      }
+      if (waterTheme.fresnelPower !== undefined) {
+        material.uniforms.uFresnelPower.value = waterTheme.fresnelPower;
+      }
+      if (waterTheme.waves) {
+        const packed = packWaveUniforms(waterTheme.waves);
+        material.uniforms.uWaveA.value = packed.waveA;
+        material.uniforms.uWaveB.value = packed.waveB;
+      }
+    }
+
+    if (sceneTheme) {
+      if (sceneTheme.horizonColor !== undefined) {
+        material.uniforms.uHorizonColor.value.set(sceneTheme.horizonColor);
+      }
+      if (sceneTheme.sunColor !== undefined) {
+        material.uniforms.uSunColor.value.set(sceneTheme.sunColor);
+      }
+      if (sceneTheme.sunPosition) {
+        material.uniforms.uSunDir.value
+          .set(
+            sceneTheme.sunPosition.x,
+            sceneTheme.sunPosition.y,
+            sceneTheme.sunPosition.z
+          )
+          .normalize();
+      }
+      if (sceneTheme.fogNear !== undefined) {
+        material.uniforms.uFogNear.value = sceneTheme.fogNear;
+      }
+      if (sceneTheme.fogFar !== undefined) {
+        material.uniforms.uFogFar.value = sceneTheme.fogFar;
+      }
+    }
+  }
+
+  return { mesh, material, update, applyTheme };
 }

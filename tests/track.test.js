@@ -290,3 +290,67 @@ test('rankRacers orders finished racers by lowest finishTime ahead of unfinished
   assert.deepEqual(rankRacers([]), []);
   assert.deepEqual(rankRacers(null), []);
 });
+
+test('all 3 Phase 3 tracks build valid closed loops with 10 gates, 4 ramps, and safe island clearance', () => {
+  const expectedIds = ['coral-bay', 'sunset-atoll', 'storm-cove'];
+  assert.deepEqual(
+    CONFIG.tracks.map((t) => t.id),
+    expectedIds
+  );
+
+  const islands = CONFIG.scenery.islands;
+  const minClearanceBuffer =
+    (CONFIG.collision?.islandPadding ?? 2.2) + (CONFIG.collision?.boatRadius ?? 1.45);
+
+  for (const trackSpec of CONFIG.tracks) {
+    assert.equal(trackSpec.waypoints.length, 10, `${trackSpec.id}: expected 10 waypoints`);
+    assert.equal(trackSpec.ramps.length, 4, `${trackSpec.id}: expected 4 ramps`);
+    assert.ok(trackSpec.laps >= 1, `${trackSpec.id}: expected >= 1 lap`);
+    assert.ok(trackSpec.rewardMultiplier >= 1.0, `${trackSpec.id}: rewardMultiplier >= 1`);
+
+    const built = buildTrackData(trackSpec.waypoints);
+    assert.equal(built.checkpoints.length, 10, `${trackSpec.id}: expected 10 built gates`);
+    assert.ok(built.totalLength > 300, `${trackSpec.id}: expected valid loop length > 300`);
+
+    let sumLen = 0;
+    for (let i = 0; i < built.checkpoints.length; i += 1) {
+      const cp = built.checkpoints[i];
+      const tanMag = Math.hypot(cp.tangentX, cp.tangentZ);
+      const rightMag = Math.hypot(cp.rightX, cp.rightZ);
+      approx(tanMag, 1, 1e-6, `${trackSpec.id} cp[${i}] unit tangent`);
+      approx(rightMag, 1, 1e-6, `${trackSpec.id} cp[${i}] unit right`);
+      approx(
+        cp.tangentX * cp.rightX + cp.tangentZ * cp.rightZ,
+        0,
+        1e-6,
+        `${trackSpec.id} cp[${i}] orthogonal basis`
+      );
+      assert.ok(cp.segmentLength > 10, `${trackSpec.id} cp[${i}] segmentLength > 10`);
+      sumLen += cp.segmentLength;
+
+      // Verify safe clearance outside every island radius + collision buffer
+      for (const island of islands) {
+        const dist = Math.hypot(cp.x - island.x, cp.z - island.z);
+        const minSafe = island.radius + minClearanceBuffer;
+        assert.ok(
+          dist > minSafe,
+          `${trackSpec.id} waypoint[${i}] (${cp.x},${cp.z}) too close to island (${island.x},${island.z}, r=${island.radius}): dist=${dist.toFixed(2)} <= ${minSafe.toFixed(2)}`
+        );
+      }
+    }
+
+    approx(built.totalLength, sumLen, 1e-6, `${trackSpec.id} closed loop totalLength`);
+
+    // Verify all 4 ramps have valid dimensions and sit outside every island radius
+    for (const ramp of trackSpec.ramps) {
+      assert.ok(ramp.length > 0 && ramp.width > 0 && ramp.height > 0, `${trackSpec.id} ramp ${ramp.id} valid dims`);
+      for (const island of islands) {
+        const dist = Math.hypot(ramp.x - island.x, ramp.z - island.z);
+        assert.ok(
+          dist > island.radius,
+          `${trackSpec.id} ramp ${ramp.id} overlaps island (${island.x},${island.z})`
+        );
+      }
+    }
+  }
+});

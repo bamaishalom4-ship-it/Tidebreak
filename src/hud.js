@@ -67,7 +67,13 @@ export function createHud(config = CONFIG) {
 
   // Phase 2 Start & Race HUD elements
   const startCreditsEl = document.getElementById('start-credits');
+  const startTrackBadgeEl = document.getElementById('start-track-badge');
+  const trackSelectorEl = document.getElementById('track-selector');
   const garageBtn = document.getElementById('garage-btn');
+
+  // Phase 3 Global Mute element
+  const muteBtn = document.getElementById('mute-btn');
+  const muteLabelEl = muteBtn?.querySelector('.mute-label') ?? null;
 
   const rankValueEl = document.getElementById('rank-value');
   const lapValueEl = document.getElementById('lap-value');
@@ -76,11 +82,12 @@ export function createHud(config = CONFIG) {
   const gateArrowEl = document.getElementById('gate-arrow');
   const trickCalloutEl = document.getElementById('trick-callout');
 
-  // Phase 2 Garage elements
+  // Phase 2 & 3 Garage elements
   const garageScreen = document.getElementById('garage-screen');
   const garageCreditsEl = document.getElementById('garage-credits');
   const garageCloseBtn = document.getElementById('garage-close-btn');
   const garageRaceBtn = document.getElementById('garage-race-btn');
+  const liveryPickerEl = document.getElementById('livery-picker');
   const upgradeCards = new Map();
   const upgradeButtons = document.querySelectorAll('.upgrade-buy-btn[data-stat]');
   for (const card of document.querySelectorAll('.upgrade-card[data-stat]')) {
@@ -98,8 +105,9 @@ export function createHud(config = CONFIG) {
     }
   }
 
-  // Phase 2 Finish Screen elements
+  // Phase 2 & 3 Finish Screen elements
   const finishScreen = document.getElementById('finish-screen');
+  const finishTrackEl = document.getElementById('finish-track');
   const finishRankEl = document.getElementById('finish-rank');
   const finishTimeEl = document.getElementById('finish-time');
   const finishScoreEl = document.getElementById('finish-score');
@@ -114,6 +122,9 @@ export function createHud(config = CONFIG) {
   const closeGarageCallbacks = new Set();
   const purchaseUpgradeCallbacks = new Set();
   const raceAgainCallbacks = new Set();
+  const selectTrackCallbacks = new Set();
+  const selectLiveryCallbacks = new Set();
+  const toggleMuteCallbacks = new Set();
 
   // Cached DOM state to avoid redundant per-frame style/text mutations
   let lastSpeedText = '';
@@ -169,6 +180,26 @@ export function createHud(config = CONFIG) {
   finishGarageBtn?.addEventListener('click', handleOpenGarage);
   garageCloseBtn?.addEventListener('click', handleCloseGarage);
   raceAgainBtn?.addEventListener('click', handleRaceAgain);
+  muteBtn?.addEventListener('click', () => {
+    invokeCallbacks(toggleMuteCallbacks);
+  });
+
+  trackSelectorEl?.addEventListener('click', (event) => {
+    const pill = event.target?.closest?.('.track-pill[data-track]');
+    const trackId = pill?.dataset?.track;
+    if (trackId) {
+      invokeCallbacks(selectTrackCallbacks, trackId);
+    }
+  });
+
+  liveryPickerEl?.addEventListener('click', (event) => {
+    const btn = event.target?.closest?.('.livery-btn[data-livery]');
+    if (!btn || btn.disabled) return;
+    const liveryId = btn.dataset.livery;
+    if (liveryId) {
+      invokeCallbacks(selectLiveryCallbacks, liveryId);
+    }
+  });
 
   for (const btn of upgradeButtons) {
     btn.addEventListener('click', () => {
@@ -221,6 +252,257 @@ export function createHud(config = CONFIG) {
     return registerCallback(raceAgainCallbacks, cb);
   }
 
+  function onSelectTrack(cb) {
+    return registerCallback(selectTrackCallbacks, cb);
+  }
+
+  function onSelectLivery(cb) {
+    return registerCallback(selectLiveryCallbacks, cb);
+  }
+
+  function onToggleMute(cb) {
+    return registerCallback(toggleMuteCallbacks, cb);
+  }
+
+  function setMuteState(muted) {
+    if (!muteBtn) return;
+    const isMuted = Boolean(muted);
+    muteBtn.classList.toggle('is-muted', isMuted);
+    muteBtn.setAttribute('aria-pressed', isMuted ? 'true' : 'false');
+    muteBtn.setAttribute('data-muted', isMuted ? 'true' : 'false');
+    muteBtn.setAttribute(
+      'aria-label',
+      isMuted ? 'Unmute sound effects' : 'Mute sound effects'
+    );
+    const labelText = isMuted ? 'MUTED' : 'SFX ON';
+    if (muteLabelEl) {
+      muteLabelEl.textContent = labelText;
+    } else {
+      muteBtn.textContent = labelText;
+    }
+  }
+
+  function formatTrackTag(track) {
+    const rawDiff = String(track?.difficulty || 'STD').toUpperCase();
+    const shortDiff = rawDiff === 'MEDIUM' ? 'MED' : rawDiff;
+    const mult =
+      typeof track?.rewardMultiplier === 'number' && Number.isFinite(track.rewardMultiplier)
+        ? track.rewardMultiplier
+        : 1;
+    if (mult > 1.001) {
+      const bonusPct = Math.round((mult - 1) * 100);
+      return `${shortDiff} +${bonusPct}%`;
+    }
+    return shortDiff;
+  }
+
+  function createTrackPillElement(track) {
+    const btn = document.createElement('button');
+    btn.className = 'track-pill';
+    btn.type = 'button';
+    btn.dataset.track = track.id;
+
+    const top = document.createElement('span');
+    top.className = 'track-pill-top';
+
+    const name = document.createElement('span');
+    name.className = 'track-pill-name';
+    top.appendChild(name);
+
+    const tag = document.createElement('span');
+    tag.className = 'track-pill-tag';
+    top.appendChild(tag);
+
+    const meta = document.createElement('span');
+    meta.className = 'track-pill-meta';
+
+    btn.appendChild(top);
+    btn.appendChild(meta);
+    return btn;
+  }
+
+  function renderTrackSelector(
+    selectedTrackId,
+    tracks = config?.tracks ?? CONFIG.tracks,
+    bestTimesByTrack = {}
+  ) {
+    const trackList = Array.isArray(tracks) && tracks.length > 0 ? tracks : CONFIG.tracks;
+    const activeTrack =
+      trackList.find((t) => t.id === selectedTrackId) || trackList[0] || null;
+
+    if (startTrackBadgeEl && activeTrack?.name) {
+      startTrackBadgeEl.textContent = `${String(activeTrack.name).toUpperCase()} CIRCUIT`;
+    }
+
+    if (!trackSelectorEl) return;
+
+    const existingById = new Map();
+    for (const pill of trackSelectorEl.querySelectorAll('.track-pill[data-track]')) {
+      if (pill.dataset.track) {
+        existingById.set(pill.dataset.track, pill);
+      }
+    }
+
+    const needsRebuild =
+      existingById.size !== trackList.length ||
+      trackList.some((t) => !existingById.has(t.id));
+
+    if (needsRebuild) {
+      trackSelectorEl.textContent = '';
+      existingById.clear();
+      for (const track of trackList) {
+        const pill = createTrackPillElement(track);
+        trackSelectorEl.appendChild(pill);
+        existingById.set(track.id, pill);
+      }
+    }
+
+    const activeId = activeTrack?.id ?? selectedTrackId;
+    for (const track of trackList) {
+      const pill = existingById.get(track.id);
+      if (!pill) continue;
+
+      const isSelected = track.id === activeId;
+      pill.classList.toggle('is-selected', isSelected);
+      pill.dataset.selected = isSelected ? 'true' : 'false';
+      pill.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+
+      const nameEl = pill.querySelector('.track-pill-name');
+      const tagEl = pill.querySelector('.track-pill-tag');
+      const metaEl = pill.querySelector('.track-pill-meta');
+
+      if (nameEl) {
+        nameEl.textContent = track.name || track.id;
+      }
+      if (tagEl) {
+        tagEl.textContent = formatTrackTag(track);
+      }
+      if (metaEl) {
+        const bestTime =
+          bestTimesByTrack &&
+          typeof bestTimesByTrack[track.id] === 'number' &&
+          Number.isFinite(bestTimesByTrack[track.id]) &&
+          bestTimesByTrack[track.id] > 0
+            ? bestTimesByTrack[track.id]
+            : null;
+        if (bestTime !== null) {
+          metaEl.textContent = `BEST ${formatRaceTime(bestTime)}`;
+          metaEl.classList.add('has-best');
+        } else {
+          metaEl.textContent = track.subtitle || `${track.laps ?? 3} LAPS`;
+          metaEl.classList.remove('has-best');
+        }
+      }
+    }
+  }
+
+  function createLiveryButtonElement(livery) {
+    const btn = document.createElement('button');
+    btn.className = 'livery-btn';
+    btn.type = 'button';
+    btn.dataset.livery = livery.id;
+
+    const chip = document.createElement('span');
+    chip.className = 'livery-chip';
+    chip.setAttribute('aria-hidden', 'true');
+
+    const name = document.createElement('span');
+    name.className = 'livery-name';
+
+    const status = document.createElement('span');
+    status.className = 'livery-status';
+
+    btn.appendChild(chip);
+    btn.appendChild(name);
+    btn.appendChild(status);
+    return btn;
+  }
+
+  function renderLiveryPicker(garageState, cfg, liveries) {
+    if (!liveryPickerEl) return;
+    const liveryList =
+      Array.isArray(liveries) && liveries.length > 0 ? liveries : CONFIG.liveries;
+    const defaultLivery = cfg?.defaultLivery || CONFIG.garage.defaultLivery || 'solar-flare';
+    const selectedLivery = garageState?.selectedLivery || defaultLivery;
+    const credits = garageState?.credits ?? cfg?.startingCredits ?? 0;
+
+    const unlockedSet = new Set(
+      Array.isArray(garageState?.unlockedLiveries)
+        ? garageState.unlockedLiveries
+        : [defaultLivery]
+    );
+    unlockedSet.add(defaultLivery);
+
+    const existingById = new Map();
+    for (const btn of liveryPickerEl.querySelectorAll('.livery-btn[data-livery]')) {
+      if (btn.dataset.livery) {
+        existingById.set(btn.dataset.livery, btn);
+      }
+    }
+
+    const needsRebuild =
+      existingById.size !== liveryList.length ||
+      liveryList.some((l) => !existingById.has(l.id));
+
+    if (needsRebuild) {
+      liveryPickerEl.textContent = '';
+      existingById.clear();
+      for (const livery of liveryList) {
+        const btn = createLiveryButtonElement(livery);
+        liveryPickerEl.appendChild(btn);
+        existingById.set(livery.id, btn);
+      }
+    }
+
+    for (const livery of liveryList) {
+      const btn = existingById.get(livery.id);
+      if (!btn) continue;
+
+      const isEquipped = selectedLivery === livery.id;
+      const isUnlocked = isEquipped || unlockedSet.has(livery.id);
+      const cost =
+        typeof livery.cost === 'number' && Number.isFinite(livery.cost)
+          ? Math.max(0, Math.round(livery.cost))
+          : 0;
+      const canAfford = credits >= cost;
+
+      let state = 'locked';
+      let statusText = `${cost} CR`;
+      if (isEquipped) {
+        state = 'equipped';
+        statusText = 'EQUIPPED';
+      } else if (isUnlocked) {
+        state = 'owned';
+        statusText = 'OWNED';
+      } else if (canAfford) {
+        state = 'buyable';
+        statusText = `${cost} CR`;
+      }
+
+      btn.classList.toggle('is-selected', isEquipped);
+      btn.dataset.state = state;
+      btn.setAttribute('aria-pressed', isEquipped ? 'true' : 'false');
+      btn.disabled = state === 'locked';
+
+      const chipEl = btn.querySelector('.livery-chip');
+      const nameEl = btn.querySelector('.livery-name');
+      const statusEl = btn.querySelector('.livery-status');
+
+      if (chipEl) {
+        if (livery.swatch) chipEl.style.setProperty('--swatch-main', livery.swatch);
+        if (livery.accentSwatch) {
+          chipEl.style.setProperty('--swatch-accent', livery.accentSwatch);
+        }
+      }
+      if (nameEl) {
+        nameEl.textContent = livery.name || livery.id;
+      }
+      if (statusEl) {
+        statusEl.textContent = statusText;
+      }
+    }
+  }
+
   function showStartScreen() {
     startScreen?.classList.remove('is-hidden');
     startScreen?.setAttribute('aria-hidden', 'false');
@@ -256,7 +538,11 @@ export function createHud(config = CONFIG) {
     if (garageCreditsEl) garageCreditsEl.textContent = creditsText;
   }
 
-  function renderGarage(garageState = {}, garageCfg = config?.garage ?? CONFIG.garage) {
+  function renderGarage(
+    garageState = {},
+    garageCfg = config?.garage ?? CONFIG.garage,
+    liveries = config?.liveries ?? CONFIG.liveries
+  ) {
     const cfg = garageCfg ?? CONFIG.garage;
     const credits = garageState?.credits ?? cfg.startingCredits ?? 0;
     const upgrades = garageState?.upgrades ?? {};
@@ -314,6 +600,8 @@ export function createHud(config = CONFIG) {
         }
       }
     }
+
+    renderLiveryPicker(garageState, cfg, liveries);
   }
 
   function showFinishScreen(summary = {}) {
@@ -323,6 +611,20 @@ export function createHud(config = CONFIG) {
     const trickScore = summary.trickScore ?? 0;
     const rewardCredits = summary.reward?.totalCredits ?? 0;
     const totalCredits = summary.credits ?? 0;
+    const trackName =
+      typeof summary.trackName === 'string' && summary.trackName.trim().length > 0
+        ? summary.trackName.trim()
+        : '';
+
+    if (finishTrackEl) {
+      if (trackName) {
+        finishTrackEl.textContent = trackName.toUpperCase();
+        finishTrackEl.classList.remove('is-hidden');
+      } else {
+        finishTrackEl.textContent = '';
+        finishTrackEl.classList.add('is-hidden');
+      }
+    }
 
     if (finishRankEl) {
       finishRankEl.textContent = `${formatOrdinal(rank)} / ${totalRacers}`;
@@ -561,11 +863,16 @@ export function createHud(config = CONFIG) {
     onCloseGarage,
     onPurchaseUpgrade,
     onRaceAgain,
+    onSelectTrack,
+    onSelectLivery,
+    onToggleMute,
     showStartScreen,
     hideStartScreen,
     showGarage,
     hideGarage,
     renderGarage,
+    renderTrackSelector,
+    setMuteState,
     showFinishScreen,
     hideFinishScreen,
     showTrickCallout,

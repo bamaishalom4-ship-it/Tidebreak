@@ -2,6 +2,7 @@ import { CONFIG } from './config.js';
 import { createWorld } from './scene.js';
 import { getWaveHeight } from './water.js';
 import {
+  applyJetSkiPalette,
   computeBoatStats,
   createJetSkiMesh,
   createJetSkiState,
@@ -27,17 +28,37 @@ import {
   awardRaceCredits,
   createGarageState,
   purchaseUpgrade,
+  selectOrUnlockLivery,
+  setMuted,
+  setSelectedTrack,
 } from './garage.js';
+import { createAudioEngine } from './audio.js';
+import { resolveBoatCollisions, resolveIslandCollisions } from './collision.js';
 
 /**
- * Tidebreak — Phase 2 Main Bootstrap & Race Loop
+ * Tidebreak — Phase 3 Main Bootstrap & Multi-Circuit Race Loop
  *
  * Integrates:
- * - Closed-loop bay track with animated checkpoint gates & 3-lap racing
- * - 3 AI rivals racing on the same arcade jet-ski physics
- * - Floating jump ramps + airborne trick system with boost refill rewards
- * - Persistent Garage with 4 upgrade stats feeding directly into boat physics
+ * - 3 selectable circuits with live environment & wave theme switching
+ * - Synthesized Web Audio engine (engine hum, wake spray, boost/ramp/trick/checkpoint/bump SFX) + mute toggle
+ * - Hull paint / livery customization with live 3D preview & persistence
+ * - Island shoreline & boat-to-boat collision resolution
+ * - 3 AI rivals, floating jump ramps, airborne tricks, and Garage upgrades
  */
+
+function getTrackSpecById(trackId) {
+  return (
+    CONFIG.tracks.find((t) => t.id === trackId) ||
+    CONFIG.tracks[0]
+  );
+}
+
+function getLiveryById(liveryId) {
+  return (
+    CONFIG.liveries.find((l) => l.id === liveryId) ||
+    CONFIG.liveries[0]
+  );
+}
 
 function init() {
   const canvas = document.getElementById('game-canvas');
@@ -49,27 +70,39 @@ function init() {
   const hud = createHud(CONFIG);
   const controls = hud.getControlElements();
   const input = createInputController(controls, CONFIG.input);
+  const audio = createAudioEngine(CONFIG.audio);
 
-  // Garage & persistence
   const storage = typeof window !== 'undefined' ? window.localStorage : null;
   let garageState = createGarageState(storage, CONFIG.garage);
+  audio.setMuted(Boolean(garageState.muted));
+  hud.setMuteState?.(Boolean(garageState.muted));
 
-  // Track & ramps
-  const trackData = buildTrackData(CONFIG.track.waypoints);
-  const trackVisuals = createTrackMesh(trackData, CONFIG.track);
+  // Unlock Web Audio cleanly on first user interaction
+  const unlockAudioOnce = () => {
+    audio.unlock();
+  };
+  window.addEventListener('pointerdown', unlockAudioOnce, { passive: true });
+  window.addEventListener('keydown', unlockAudioOnce, { passive: true });
+
+  // Active circuit state
+  let activeTrackSpec = getTrackSpecById(garageState.selectedTrackId);
+  let activeWaves = activeTrackSpec.waterTheme?.waves || CONFIG.water.waves;
+  let trackData = buildTrackData(activeTrackSpec.waypoints);
+  let trackVisuals = createTrackMesh(trackData, CONFIG.track);
   world.scene.add(trackVisuals.group);
 
-  const rampsVisuals = createRampsMesh(CONFIG.ramps, CONFIG);
+  let rampsVisuals = createRampsMesh(activeTrackSpec.ramps, CONFIG);
   world.scene.add(rampsVisuals.group);
 
   // Player state & visuals
+  const activeLivery = getLiveryById(garageState.selectedLivery);
   const playerState = createJetSkiState({
     x: 0,
     z: 0,
     heading: trackData.checkpoints[0]?.heading ?? 0,
     stats: computeBoatStats(garageState.upgrades, CONFIG.jetski),
   });
-  const jetSkiMesh = createJetSkiMesh(CONFIG);
+  const jetSkiMesh = createJetSkiMesh(CONFIG, activeLivery.palette);
   world.scene.add(jetSkiMesh);
 
   const spray = createSprayEffect(world.scene, CONFIG.spray);
@@ -86,14 +119,17 @@ function init() {
     return { driver, mesh };
   });
 
-  // Race state
   const gameState = {
     mode: 'start', // 'start' | 'garage' | 'racing' | 'finished'
     running: false,
     elapsedTime: 0,
     raceTime: 0,
+    trackId: activeTrackSpec.id,
     player: playerState,
-    playerProgress: createRaceProgress(CONFIG.track.laps, trackData.checkpoints.length),
+    playerProgress: createRaceProgress(
+      activeTrackSpec.laps,
+      trackData.checkpoints.length
+    ),
     playerRank: 1,
     totalRacers: 1 + rivals.length,
     rivals,
@@ -103,18 +139,45 @@ function init() {
   };
 
   function waveHeightAt(x, z, time) {
-    return getWaveHeight(x, z, time, CONFIG.water.waves);
+    return getWaveHeight(x, z, time, activeWaves);
   }
 
   function rampEvalAt(x, z, vx, vz, time) {
     const baseWaveY = waveHeightAt(x, z, time);
-    return evaluateRampContact(x, z, vx, vz, CONFIG.ramps, baseWaveY);
+    return evaluateRampContact(x, z, vx, vz, activeTrackSpec.ramps, baseWaveY);
   }
 
   function applyGarageUpgrades(nextUpgrades = {}) {
     garageState.upgrades = { ...CONFIG.defaultUpgrades, ...nextUpgrades };
     playerState.stats = computeBoatStats(garageState.upgrades, CONFIG.jetski);
     return playerState.stats;
+  }
+
+  function applyTrackSelection(trackId) {
+    const nextSpec = getTrackSpecById(trackId);
+    activeTrackSpec = nextSpec;
+    activeWaves = nextSpec.waterTheme?.waves || CONFIG.water.waves;
+    gameState.trackId = nextSpec.id;
+
+    // Swap 3D checkpoint gates & ramps cleanly
+    world.scene.remove(trackVisuals.group);
+    world.scene.remove(rampsVisuals.group);
+
+    trackData = buildTrackData(nextSpec.waypoints);
+    gameState.trackData = trackData;
+    trackVisuals = createTrackMesh(trackData, CONFIG.track);
+    world.scene.add(trackVisuals.group);
+
+    rampsVisuals = createRampsMesh(nextSpec.ramps, CONFIG);
+    world.scene.add(rampsVisuals.group);
+
+    world.applyTheme?.(nextSpec.sceneTheme, nextSpec.waterTheme);
+    resetRaceEntities();
+    hud.renderTrackSelector?.(
+      activeTrackSpec.id,
+      CONFIG.tracks,
+      garageState.bestTimesByTrack
+    );
   }
 
   function resetRaceEntities() {
@@ -133,7 +196,7 @@ function init() {
     );
 
     gameState.playerProgress = createRaceProgress(
-      CONFIG.track.laps,
+      activeTrackSpec.laps,
       trackData.checkpoints.length
     );
     gameState.raceTime = 0;
@@ -154,19 +217,23 @@ function init() {
     chaseCamera.reset(playerState);
   }
 
-  // Trick hook (wired to TRICK button & Spacebar)
   const gameHooks = {
     onTrick: (state) => {
       state.tricksTriggered = (state.tricksTriggered || 0) + 1;
       const result = triggerAirTrick(state, CONFIG.tricks);
       if (result.started) {
+        audio.playTrickStart();
         hud.showTrickCallout?.(`${result.move.name}!`, 'active');
       }
       return result;
     },
     onCheckpoint: (event) => {
+      audio.playCheckpoint(event.lapCompleted, event.raceFinished);
       if (event.lapCompleted && !event.raceFinished) {
-        hud.showTrickCallout?.(`LAP ${gameState.playerProgress.lap}/${CONFIG.track.laps}`, 'lap');
+        hud.showTrickCallout?.(
+          `LAP ${gameState.playerProgress.lap}/${activeTrackSpec.laps}`,
+          'lap'
+        );
       }
     },
   };
@@ -178,6 +245,8 @@ function init() {
   });
 
   function startRace() {
+    audio.unlock();
+    audio.playUiClick();
     resetRaceEntities();
     gameState.mode = 'racing';
     gameState.running = true;
@@ -188,21 +257,29 @@ function init() {
   }
 
   function openGarage() {
+    audio.unlock();
+    audio.playUiClick();
     gameState.mode = 'garage';
     gameState.running = false;
     input.setEnabled(false);
     hud.hideStartScreen();
     hud.hideFinishScreen?.();
-    hud.renderGarage?.(garageState, CONFIG.garage);
+    hud.renderGarage?.(garageState, CONFIG.garage, CONFIG.liveries);
     hud.showGarage?.();
   }
 
   function closeGarageToStart() {
+    audio.playUiClick();
     gameState.mode = 'start';
     gameState.running = false;
     input.setEnabled(false);
     hud.hideGarage?.();
-    hud.renderGarage?.(garageState, CONFIG.garage);
+    hud.renderGarage?.(garageState, CONFIG.garage, CONFIG.liveries);
+    hud.renderTrackSelector?.(
+      activeTrackSpec.id,
+      CONFIG.tracks,
+      garageState.bestTimesByTrack
+    );
     hud.showStartScreen();
   }
 
@@ -218,7 +295,11 @@ function init() {
       playerState.trickScore,
       gameState.raceTime,
       CONFIG.garage,
-      storage
+      storage,
+      {
+        trackId: activeTrackSpec.id,
+        rewardMultiplier: activeTrackSpec.rewardMultiplier || 1,
+      }
     );
     garageState = outcome.state;
     gameState.lastReward = outcome.reward;
@@ -231,22 +312,74 @@ function init() {
       cleanLandings: playerState.cleanLandings,
       reward: outcome.reward,
       credits: garageState.credits,
+      trackName: activeTrackSpec.name,
     });
   }
 
   hud.onPlay(startRace);
   hud.onOpenGarage?.(openGarage);
   hud.onCloseGarage?.(closeGarageToStart);
+  hud.onRaceAgain?.(startRace);
+
   hud.onPurchaseUpgrade?.((statKey) => {
+    audio.unlock();
     const res = purchaseUpgrade(garageState, statKey, CONFIG.garage, storage);
     if (res.ok) {
       garageState = res.state;
       applyGarageUpgrades(garageState.upgrades);
+      audio.playUpgrade();
     }
-    hud.renderGarage?.(garageState, CONFIG.garage);
+    hud.renderGarage?.(garageState, CONFIG.garage, CONFIG.liveries);
   });
-  hud.onRaceAgain?.(startRace);
-  hud.renderGarage?.(garageState, CONFIG.garage);
+
+  hud.onSelectLivery?.((liveryId) => {
+    audio.unlock();
+    const res = selectOrUnlockLivery(
+      garageState,
+      liveryId,
+      CONFIG.liveries,
+      CONFIG.garage,
+      storage
+    );
+    if (res.ok) {
+      garageState = res.state;
+      const liv = getLiveryById(garageState.selectedLivery);
+      applyJetSkiPalette(jetSkiMesh, liv.palette);
+      if (res.unlocked) {
+        audio.playUpgrade();
+      } else {
+        audio.playUiClick();
+      }
+    }
+    hud.renderGarage?.(garageState, CONFIG.garage, CONFIG.liveries);
+  });
+
+  hud.onSelectTrack?.((trackId) => {
+    audio.unlock();
+    audio.playUiClick();
+    garageState = setSelectedTrack(garageState, trackId, CONFIG.garage, storage);
+    applyTrackSelection(garageState.selectedTrackId);
+  });
+
+  hud.onToggleMute?.(() => {
+    audio.unlock();
+    const nextMuted = !audio.isMuted();
+    audio.setMuted(nextMuted);
+    garageState = setMuted(garageState, nextMuted, CONFIG.garage, storage);
+    hud.setMuteState?.(nextMuted);
+    if (!nextMuted) {
+      audio.playUiClick();
+    }
+  });
+
+  // Apply initial theme & UI render
+  world.applyTheme?.(activeTrackSpec.sceneTheme, activeTrackSpec.waterTheme);
+  hud.renderGarage?.(garageState, CONFIG.garage, CONFIG.liveries);
+  hud.renderTrackSelector?.(
+    activeTrackSpec.id,
+    CONFIG.tracks,
+    garageState.bestTimesByTrack
+  );
 
   function handleResize() {
     const width = window.innerWidth;
@@ -269,6 +402,7 @@ function init() {
   let lastFpsSample = lastTimestamp;
   const frameTimes = [];
   const hudEl = document.getElementById('hud');
+  let lastBumpAudioTime = -10;
 
   function syncTelemetryDataset() {
     if (!hudEl) return;
@@ -292,6 +426,9 @@ function init() {
     hudEl.dataset.airborne = String(Boolean(playerState.airborne));
     hudEl.dataset.trickScore = String(playerState.trickScore || 0);
     hudEl.dataset.credits = String(garageState.credits || 0);
+    hudEl.dataset.track = activeTrackSpec.id;
+    hudEl.dataset.livery = garageState.selectedLivery || 'solar-flare';
+    hudEl.dataset.muted = String(Boolean(audio.isMuted()));
   }
 
   function computeNextGateAngle() {
@@ -315,7 +452,6 @@ function init() {
     lastTimestamp = now;
     const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
 
-    // Track rolling FPS for telemetry & verification
     fpsAccum += rawDt;
     fpsFrames += 1;
     if (rawDt > 0 && rawDt < 0.5) {
@@ -338,7 +474,10 @@ function init() {
 
       const prevX = playerState.x;
       const prevZ = playerState.z;
+      const prevAirborne = Boolean(playerState.airborne);
+      const prevBoosting = Boolean(playerState.boostActive);
       const prevCleanLandings = playerState.cleanLandings || 0;
+      const hadActiveTrick = Boolean(playerState.activeTrick);
 
       stepJetSkiPhysics(
         playerState,
@@ -351,12 +490,34 @@ function init() {
       );
       input.consumeTrick();
 
-      if ((playerState.cleanLandings || 0) > prevCleanLandings && playerState.lastTrickName) {
-        hud.showTrickCallout?.(
-          `${playerState.lastTrickName} +${playerState.lastTrickBonus} • BOOST!`,
-          'landed'
-        );
+      // Audio cues for boost, ramp launch, splashdown & tricks
+      if (!prevBoosting && playerState.boostActive) {
+        audio.playBoost();
       }
+      if (!prevAirborne && playerState.airborne) {
+        audio.playRampLaunch();
+      }
+      if (prevAirborne && !playerState.airborne) {
+        const landedCleanTrick = (playerState.cleanLandings || 0) > prevCleanLandings;
+        if (landedCleanTrick && playerState.lastTrickName) {
+          audio.playTrickLand(true);
+          hud.showTrickCallout?.(
+            `${playerState.lastTrickName} +${playerState.lastTrickBonus} • BOOST!`,
+            'landed'
+          );
+        } else if (hadActiveTrick) {
+          audio.playTrickLand(false);
+        } else {
+          audio.playSplash(0.8);
+        }
+      }
+
+      // Island shoreline collision for player
+      const playerIslandHit = resolveIslandCollisions(
+        playerState,
+        CONFIG.scenery.islands,
+        CONFIG.collision
+      );
 
       const cpEvent = checkCheckpointCrossing(
         gameState.playerProgress,
@@ -366,24 +527,29 @@ function init() {
         playerState.z,
         trackData,
         gameState.raceTime,
-        CONFIG.track.gateWidth,
-        CONFIG.track.gateCatchRadius
+        activeTrackSpec.gateWidth,
+        activeTrackSpec.gateCatchRadius
       );
       if (cpEvent.crossed) {
         gameHooks.onCheckpoint?.(cpEvent);
       }
 
-      // Compute player progress for AI rubber-banding
       const playerProgScore = computeRacerProgress(
         playerState,
         gameState.playerProgress,
         trackData
       );
 
-      // Step AI rivals
       const rankingInput = [
-        { id: 'player', progress: playerProgScore, finished: gameState.playerProgress.finished, finishTime: gameState.playerProgress.finishTime },
+        {
+          id: 'player',
+          progress: playerProgScore,
+          finished: gameState.playerProgress.finished,
+          finishTime: gameState.playerProgress.finishTime,
+        },
       ];
+
+      const allBoats = [playerState];
 
       for (const entry of rivals) {
         const rival = entry.driver;
@@ -408,6 +574,13 @@ function init() {
           CONFIG.jetski,
           rampEvalAt
         );
+        resolveIslandCollisions(
+          rival.state,
+          CONFIG.scenery.islands,
+          CONFIG.collision
+        );
+        allBoats.push(rival.state);
+
         checkCheckpointCrossing(
           rival.progress,
           rPrevX,
@@ -416,17 +589,29 @@ function init() {
           rival.state.z,
           trackData,
           gameState.raceTime,
-          CONFIG.track.gateWidth,
-          CONFIG.track.gateCatchRadius
+          activeTrackSpec.gateWidth,
+          activeTrackSpec.gateCatchRadius
         );
-        syncJetSkiMesh(entry.mesh, rival.state);
-
         rankingInput.push({
           id: rival.id,
           progress: computeRacerProgress(rival.state, rival.progress, trackData),
           finished: rival.progress.finished,
           finishTime: rival.progress.finishTime,
         });
+      }
+
+      // Boat-to-boat elastic bump separation
+      const boatHits = resolveBoatCollisions(allBoats, CONFIG.collision);
+      if (
+        (playerIslandHit.collided || boatHits.playerCollided) &&
+        gameState.elapsedTime - lastBumpAudioTime > 0.25
+      ) {
+        lastBumpAudioTime = gameState.elapsedTime;
+        audio.playCollision();
+      }
+
+      for (const entry of rivals) {
+        syncJetSkiMesh(entry.mesh, entry.driver.state);
       }
 
       const ranked = rankRacers(rankingInput);
@@ -437,7 +622,6 @@ function init() {
         finishRace();
       }
     } else {
-      // Gentle bobbing at idle while on start/garage/finish screens
       const idleWave = waveHeightAt(playerState.x, playerState.z, gameState.elapsedTime);
       playerState.y = idleWave + CONFIG.jetski.rideHeightOffset;
       playerState.pitch = Math.sin(gameState.elapsedTime * 1.4) * 0.05;
@@ -445,13 +629,16 @@ function init() {
 
       for (const entry of rivals) {
         const rState = entry.driver.state;
-        rState.y = waveHeightAt(rState.x, rState.z, gameState.elapsedTime) + CONFIG.jetski.rideHeightOffset;
+        rState.y =
+          waveHeightAt(rState.x, rState.z, gameState.elapsedTime) +
+          CONFIG.jetski.rideHeightOffset;
         rState.pitch = Math.sin(gameState.elapsedTime * 1.3 + rState.x) * 0.04;
         rState.roll = Math.cos(gameState.elapsedTime * 1.0 + rState.z) * 0.05;
         syncJetSkiMesh(entry.mesh, rState);
       }
     }
 
+    audio.update(playerState, gameState.running, dt);
     syncJetSkiMesh(jetSkiMesh, playerState);
     world.update(gameState.elapsedTime, dt, playerState);
     trackVisuals.update(
@@ -468,7 +655,7 @@ function init() {
       fps: gameState.fps,
       running: gameState.running,
       lap: gameState.playerProgress.lap,
-      totalLaps: CONFIG.track.laps,
+      totalLaps: activeTrackSpec.laps,
       checkpoint: gameState.playerProgress.nextCheckpoint,
       totalCheckpoints: trackData.checkpoints.length,
       rank: gameState.playerRank,
@@ -479,14 +666,15 @@ function init() {
     });
   }
 
-  // Debug & verification handle
   window.__tidebreak = {
     config: CONFIG,
     gameState,
     gameHooks,
     input,
     hud,
+    audio,
     applyGarageUpgrades,
+    applyTrackSelection,
     startRace,
     openGarage,
     finishRace,

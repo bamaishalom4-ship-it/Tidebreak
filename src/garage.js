@@ -15,6 +15,14 @@ function getGarageConfig(config) {
     placementRewards: Array.isArray(config.placementRewards)
       ? config.placementRewards
       : base.placementRewards,
+    defaultLivery:
+      typeof config.defaultLivery === 'string' && config.defaultLivery.trim().length > 0
+        ? config.defaultLivery.trim()
+        : base.defaultLivery || 'solar-flare',
+    defaultTrackId:
+      typeof config.defaultTrackId === 'string' && config.defaultTrackId.trim().length > 0
+        ? config.defaultTrackId.trim()
+        : base.defaultTrackId || 'coral-bay',
   };
 }
 
@@ -26,8 +34,52 @@ function createDefaultUpgrades(statOrder) {
   return upgrades;
 }
 
+function sanitizeUnlockedLiveries(rawList, defaultLivery) {
+  const result = [];
+  const seen = new Set();
+
+  if (Array.isArray(rawList)) {
+    for (const item of rawList) {
+      if (typeof item === 'string') {
+        const trimmed = item.trim();
+        if (trimmed.length > 0 && !seen.has(trimmed)) {
+          seen.add(trimmed);
+          result.push(trimmed);
+        }
+      }
+    }
+  }
+
+  if (!seen.has(defaultLivery)) {
+    result.unshift(defaultLivery);
+  }
+
+  return result;
+}
+
+function sanitizeBestTimesByTrack(rawMap) {
+  const cleaned = {};
+  if (rawMap && typeof rawMap === 'object' && !Array.isArray(rawMap)) {
+    for (const [trackId, value] of Object.entries(rawMap)) {
+      if (
+        typeof trackId === 'string' &&
+        trackId.trim().length > 0 &&
+        typeof value === 'number' &&
+        Number.isFinite(value) &&
+        value > 0
+      ) {
+        cleaned[trackId.trim()] = value;
+      }
+    }
+  }
+  return cleaned;
+}
+
 function sanitizeGarageState(raw, cfg) {
   const defaultUpgrades = createDefaultUpgrades(cfg.statOrder);
+  const defaultLivery = cfg.defaultLivery || 'solar-flare';
+  const defaultTrackId = cfg.defaultTrackId || 'coral-bay';
+
   if (!raw || typeof raw !== 'object') {
     return {
       credits: cfg.startingCredits,
@@ -35,6 +87,11 @@ function sanitizeGarageState(raw, cfg) {
       bestRaceTime: null,
       racesCompleted: 0,
       totalTricks: 0,
+      selectedLivery: defaultLivery,
+      unlockedLiveries: [defaultLivery],
+      selectedTrackId: defaultTrackId,
+      bestTimesByTrack: {},
+      muted: false,
     };
   }
 
@@ -74,12 +131,32 @@ function sanitizeGarageState(raw, cfg) {
       ? Math.floor(raw.totalTricks)
       : 0;
 
+  const unlockedLiveries = sanitizeUnlockedLiveries(raw.unlockedLiveries, defaultLivery);
+  const rawSelectedLivery =
+    typeof raw.selectedLivery === 'string' ? raw.selectedLivery.trim() : '';
+  const selectedLivery =
+    rawSelectedLivery.length > 0 && unlockedLiveries.includes(rawSelectedLivery)
+      ? rawSelectedLivery
+      : defaultLivery;
+
+  const rawSelectedTrackId =
+    typeof raw.selectedTrackId === 'string' ? raw.selectedTrackId.trim() : '';
+  const selectedTrackId = rawSelectedTrackId.length > 0 ? rawSelectedTrackId : defaultTrackId;
+
+  const bestTimesByTrack = sanitizeBestTimesByTrack(raw.bestTimesByTrack);
+  const muted = Boolean(raw.muted);
+
   return {
     credits,
     upgrades,
     bestRaceTime,
     racesCompleted,
     totalTricks,
+    selectedLivery,
+    unlockedLiveries,
+    selectedTrackId,
+    bestTimesByTrack,
+    muted,
   };
 }
 
@@ -225,7 +302,8 @@ export function computeRaceReward(rank, trickScore = 0, config = CONFIG.garage) 
 }
 
 /**
- * Awards post-race credits, increments completed races, updates best race time, and persists.
+ * Awards post-race credits, increments completed races, updates best race time
+ * (overall and per-track when `options.trackId` is supplied), and persists.
  */
 export function awardRaceCredits(
   garageState,
@@ -233,11 +311,31 @@ export function awardRaceCredits(
   trickScore = 0,
   raceTime = null,
   config = CONFIG.garage,
-  storage = null
+  storage = null,
+  options = {}
 ) {
   const cfg = getGarageConfig(config);
   const baseState = sanitizeGarageState(garageState, cfg);
-  const reward = computeRaceReward(rank, trickScore, cfg);
+  const baseReward = computeRaceReward(rank, trickScore, cfg);
+
+  const rewardMultiplier =
+    options &&
+    typeof options.rewardMultiplier === 'number' &&
+    Number.isFinite(options.rewardMultiplier) &&
+    options.rewardMultiplier > 0
+      ? options.rewardMultiplier
+      : 1;
+
+  const totalCredits =
+    rewardMultiplier !== 1
+      ? Math.round(baseReward.totalCredits * rewardMultiplier)
+      : baseReward.totalCredits;
+
+  const reward = {
+    placementCredits: baseReward.placementCredits,
+    trickCredits: baseReward.trickCredits,
+    totalCredits,
+  };
 
   const validTime =
     typeof raceTime === 'number' && Number.isFinite(raceTime) && raceTime > 0 ? raceTime : null;
@@ -246,12 +344,27 @@ export function awardRaceCredits(
       ? validTime
       : baseState.bestRaceTime;
 
+  const bestTimesByTrack = { ...baseState.bestTimesByTrack };
+  const trackId =
+    options && typeof options.trackId === 'string' && options.trackId.trim().length > 0
+      ? options.trackId.trim()
+      : null;
+
+  if (trackId && validTime !== null) {
+    const prevTrackBest = bestTimesByTrack[trackId];
+    if (prevTrackBest === undefined || validTime < prevTrackBest) {
+      bestTimesByTrack[trackId] = validTime;
+    }
+  }
+
   const updatedState = {
     ...baseState,
     credits: baseState.credits + reward.totalCredits,
     racesCompleted: baseState.racesCompleted + 1,
     bestRaceTime,
+    bestTimesByTrack,
     upgrades: { ...baseState.upgrades },
+    unlockedLiveries: [...baseState.unlockedLiveries],
   };
 
   saveGarageState(updatedState, storage, cfg);
@@ -260,4 +373,130 @@ export function awardRaceCredits(
     state: updatedState,
     reward,
   };
+}
+
+/**
+ * Selects an already-unlocked hull livery for free, or unlocks and equips a paid
+ * livery when the player has enough credits. Persists on success.
+ */
+export function selectOrUnlockLivery(
+  garageState,
+  liveryId,
+  liveries = CONFIG.liveries,
+  config = CONFIG.garage,
+  storage = null
+) {
+  const cfg = getGarageConfig(config);
+  const catalog = Array.isArray(liveries) ? liveries : CONFIG.liveries;
+  const livery =
+    typeof liveryId === 'string'
+      ? catalog.find((entry) => entry && entry.id === liveryId)
+      : null;
+
+  if (!garageState || !livery) {
+    return {
+      ok: false,
+      unlocked: false,
+      state: garageState,
+      cost: livery?.cost ?? null,
+    };
+  }
+
+  const baseState = sanitizeGarageState(garageState, cfg);
+  const isUnlocked = baseState.unlockedLiveries.includes(livery.id);
+
+  if (isUnlocked) {
+    const updatedState = {
+      ...baseState,
+      selectedLivery: livery.id,
+      upgrades: { ...baseState.upgrades },
+      unlockedLiveries: [...baseState.unlockedLiveries],
+      bestTimesByTrack: { ...baseState.bestTimesByTrack },
+    };
+    saveGarageState(updatedState, storage, cfg);
+    return {
+      ok: true,
+      unlocked: false,
+      state: updatedState,
+      cost: 0,
+    };
+  }
+
+  const cost =
+    typeof livery.cost === 'number' && Number.isFinite(livery.cost)
+      ? Math.max(0, Math.round(livery.cost))
+      : 0;
+
+  if (baseState.credits < cost) {
+    return {
+      ok: false,
+      unlocked: false,
+      state: garageState,
+      cost,
+    };
+  }
+
+  const updatedState = {
+    ...baseState,
+    credits: baseState.credits - cost,
+    selectedLivery: livery.id,
+    upgrades: { ...baseState.upgrades },
+    unlockedLiveries: [...baseState.unlockedLiveries, livery.id],
+    bestTimesByTrack: { ...baseState.bestTimesByTrack },
+  };
+  saveGarageState(updatedState, storage, cfg);
+
+  return {
+    ok: true,
+    unlocked: true,
+    state: updatedState,
+    cost,
+  };
+}
+
+/**
+ * Updates the active selected circuit ID and persists the updated state.
+ */
+export function setSelectedTrack(
+  garageState,
+  trackId,
+  config = CONFIG.garage,
+  storage = null
+) {
+  const cfg = getGarageConfig(config);
+  const baseState = sanitizeGarageState(garageState, cfg);
+  const nextTrackId =
+    typeof trackId === 'string' && trackId.trim().length > 0
+      ? trackId.trim()
+      : baseState.selectedTrackId;
+
+  const updatedState = {
+    ...baseState,
+    selectedTrackId: nextTrackId,
+    upgrades: { ...baseState.upgrades },
+    unlockedLiveries: [...baseState.unlockedLiveries],
+    bestTimesByTrack: { ...baseState.bestTimesByTrack },
+  };
+
+  saveGarageState(updatedState, storage, cfg);
+  return updatedState;
+}
+
+/**
+ * Updates audio mute preference and persists the updated state.
+ */
+export function setMuted(garageState, muted, config = CONFIG.garage, storage = null) {
+  const cfg = getGarageConfig(config);
+  const baseState = sanitizeGarageState(garageState, cfg);
+
+  const updatedState = {
+    ...baseState,
+    muted: Boolean(muted),
+    upgrades: { ...baseState.upgrades },
+    unlockedLiveries: [...baseState.unlockedLiveries],
+    bestTimesByTrack: { ...baseState.bestTimesByTrack },
+  };
+
+  saveGarageState(updatedState, storage, cfg);
+  return updatedState;
 }

@@ -339,6 +339,7 @@ export function createWorld(canvas, config = CONFIG) {
   // Animated ocean
   const water = createWater(config);
   scene.add(water.mesh);
+  let currentWaves = waterCfg.waves;
 
   // Scenery group (islands + floating marker buoys)
   const sceneryGroup = new THREE.Group();
@@ -399,6 +400,69 @@ export function createWorld(canvas, config = CONFIG) {
     buoys,
   };
 
+  function applyTheme(sceneTheme, waterTheme) {
+    if (sceneTheme) {
+      if (sceneTheme.skyColor !== undefined) {
+        if (scene.background && typeof scene.background.set === 'function') {
+          scene.background.set(sceneTheme.skyColor);
+        } else {
+          scene.background = new THREE.Color(sceneTheme.skyColor);
+        }
+        skyDome.material.uniforms.uTopColor.value.set(sceneTheme.skyColor);
+      }
+      if (sceneTheme.horizonColor !== undefined) {
+        if (scene.fog) {
+          scene.fog.color.set(sceneTheme.horizonColor);
+        }
+        skyDome.material.uniforms.uHorizonColor.value.set(sceneTheme.horizonColor);
+      }
+      if (scene.fog) {
+        if (sceneTheme.fogNear !== undefined) {
+          scene.fog.near = sceneTheme.fogNear;
+        }
+        if (sceneTheme.fogFar !== undefined) {
+          scene.fog.far = sceneTheme.fogFar;
+        }
+      }
+      if (sceneTheme.sunColor !== undefined) {
+        sunLight.color.set(sceneTheme.sunColor);
+        skyDome.material.uniforms.uSunColor.value.set(sceneTheme.sunColor);
+      }
+      if (sceneTheme.sunIntensity !== undefined) {
+        sunLight.intensity = sceneTheme.sunIntensity;
+      }
+      if (sceneTheme.sunPosition) {
+        sunLight.position.set(
+          sceneTheme.sunPosition.x,
+          sceneTheme.sunPosition.y,
+          sceneTheme.sunPosition.z
+        );
+        skyDome.material.uniforms.uSunDir.value
+          .set(
+            sceneTheme.sunPosition.x,
+            sceneTheme.sunPosition.y,
+            sceneTheme.sunPosition.z
+          )
+          .normalize();
+      }
+      if (sceneTheme.hemiSkyColor !== undefined) {
+        hemiLight.color.set(sceneTheme.hemiSkyColor);
+      }
+      if (sceneTheme.hemiGroundColor !== undefined) {
+        hemiLight.groundColor.set(sceneTheme.hemiGroundColor);
+      }
+      if (sceneTheme.hemiIntensity !== undefined) {
+        hemiLight.intensity = sceneTheme.hemiIntensity;
+      }
+    }
+
+    if (water && typeof water.applyTheme === 'function') {
+      water.applyTheme(waterTheme, sceneTheme);
+    }
+
+    currentWaves = waterTheme?.waves || currentWaves;
+  }
+
   function resize(width, height) {
     applyPixelRatio();
     renderer.setSize(Math.max(1, width), Math.max(1, height), false);
@@ -412,7 +476,7 @@ export function createWorld(canvas, config = CONFIG) {
       skyDome.position.z = jetSkiState.z || 0;
     }
 
-    const waves = waterCfg.waves;
+    const waves = currentWaves;
     for (let i = 0; i < buoys.length; i++) {
       const b = buoys[i];
       const waveY = getWaveHeight(b.x, b.z, time, waves);
@@ -437,5 +501,6 @@ export function createWorld(canvas, config = CONFIG) {
     resize,
     update,
     render,
+    applyTheme,
   };
 }

@@ -905,9 +905,41 @@ export function createJetSkiMesh(config = CONFIG, palette = null) {
     boostInnerMat: innerFlameMat,
     boostOuterMat: outerFlameMat,
     rider,
+    paletteMaterials: {
+      hull: hullOrangeMat,
+      hullLower: hullLowerMat,
+      accent: accentCyanMat,
+      vest: vestMat,
+      helmet: helmetMat,
+    },
   };
 
   return group;
+}
+
+/**
+ * Live-recolor a jet-ski mesh's palette materials in place without rebuilding geometry.
+ */
+export function applyJetSkiPalette(meshGroup, palette) {
+  const mats = meshGroup?.userData?.paletteMaterials;
+  if (!mats || !palette) return false;
+
+  let updated = false;
+  const keys = ['hull', 'hullLower', 'accent', 'vest', 'helmet'];
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    const mat = mats[key];
+    const colorVal = palette[key];
+    if (mat && mat.color && colorVal !== undefined && colorVal !== null) {
+      if (typeof colorVal === 'number' && typeof mat.color.setHex === 'function') {
+        mat.color.setHex(colorVal);
+      } else if (typeof mat.color.set === 'function') {
+        mat.color.set(colorVal);
+      }
+      updated = true;
+    }
+  }
+  return updated;
 }
 
 /**

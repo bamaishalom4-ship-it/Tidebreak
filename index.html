@@ -15,11 +15,45 @@
   <body>
     <canvas id="game-canvas" aria-label="Tidebreak 3D ocean racing viewport"></canvas>
 
+    <!-- Global Mute Toggle Button (Start Screen, Garage, Finish & Racing HUD) -->
+    <button
+      id="mute-btn"
+      class="mute-btn"
+      type="button"
+      aria-pressed="false"
+      data-muted="false"
+      aria-label="Mute sound effects"
+    >
+      <span class="mute-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none">
+          <path
+            d="M4 9.5H8.2L13.5 5V19L8.2 14.5H4V9.5Z"
+            fill="currentColor"
+          />
+          <path
+            class="mute-waves"
+            d="M16.5 8.5C17.8 9.6 18.5 10.7 18.5 12C18.5 13.3 17.8 14.4 16.5 15.5M19 6.2C20.9 7.8 22 9.8 22 12C22 14.2 20.9 16.2 19 17.8"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+          />
+          <path
+            class="mute-slash"
+            d="M16.5 9L21.5 15M21.5 9L16.5 15"
+            stroke="currentColor"
+            stroke-width="2.2"
+            stroke-linecap="round"
+          />
+        </svg>
+      </span>
+      <span class="mute-label">SFX ON</span>
+    </button>
+
     <!-- Start Screen Overlay -->
     <div id="start-screen" class="start-screen" role="dialog" aria-modal="true" aria-labelledby="game-title">
       <div class="start-card">
         <div class="start-top-row">
-          <div class="title-badge">CORAL BAY CIRCUIT</div>
+          <div id="start-track-badge" class="title-badge">CORAL BAY CIRCUIT</div>
           <div id="start-credits" class="credits-pill" aria-label="Credits">250 CR</div>
         </div>
 
@@ -27,6 +61,50 @@
           <span class="title-main">TIDEBREAK</span>
         </h1>
         <p class="start-tagline">Carve the swell. Hit the ramps. Own the bay.</p>
+
+        <div id="track-selector" class="track-selector" role="group" aria-label="Select race circuit">
+          <button
+            class="track-pill is-selected"
+            type="button"
+            data-track="coral-bay"
+            data-selected="true"
+            aria-pressed="true"
+          >
+            <span class="track-pill-top">
+              <span class="track-pill-name">Coral Bay</span>
+              <span class="track-pill-tag">EASY</span>
+            </span>
+            <span class="track-pill-meta">Balanced tropical circuit</span>
+          </button>
+
+          <button
+            class="track-pill"
+            type="button"
+            data-track="sunset-atoll"
+            data-selected="false"
+            aria-pressed="false"
+          >
+            <span class="track-pill-top">
+              <span class="track-pill-name">Sunset Atoll</span>
+              <span class="track-pill-tag">MED +15%</span>
+            </span>
+            <span class="track-pill-meta">Golden swell &amp; wide sweepers</span>
+          </button>
+
+          <button
+            class="track-pill"
+            type="button"
+            data-track="storm-cove"
+            data-selected="false"
+            aria-pressed="false"
+          >
+            <span class="track-pill-top">
+              <span class="track-pill-name">Storm Cove</span>
+              <span class="track-pill-tag">PRO +30%</span>
+            </span>
+            <span class="track-pill-meta">Heavy chop &amp; tight slalom</span>
+          </button>
+        </div>
 
         <div class="start-actions">
           <button id="play-btn" class="play-btn" type="button">
@@ -74,6 +152,74 @@
             </button>
           </div>
         </header>
+
+        <section class="livery-section" aria-label="Hull paint liveries">
+          <div class="livery-section-head">
+            <span class="livery-section-label">HULL PAINT</span>
+          </div>
+          <div id="livery-picker" class="livery-picker" role="group" aria-label="Select hull livery">
+            <button
+              class="livery-btn is-selected"
+              type="button"
+              data-livery="solar-flare"
+              data-state="equipped"
+              aria-pressed="true"
+            >
+              <span class="livery-chip" style="--swatch-main: #ff5a1f; --swatch-accent: #00d9ff" aria-hidden="true"></span>
+              <span class="livery-name">Solar Flare</span>
+              <span class="livery-status">EQUIPPED</span>
+            </button>
+
+            <button
+              class="livery-btn"
+              type="button"
+              data-livery="glacier-pulse"
+              data-state="buyable"
+              aria-pressed="false"
+            >
+              <span class="livery-chip" style="--swatch-main: #e8f7ff; --swatch-accent: #00e5ff" aria-hidden="true"></span>
+              <span class="livery-name">Glacier Pulse</span>
+              <span class="livery-status">100 CR</span>
+            </button>
+
+            <button
+              class="livery-btn"
+              type="button"
+              data-livery="viper-volt"
+              data-state="buyable"
+              aria-pressed="false"
+            >
+              <span class="livery-chip" style="--swatch-main: #7dff1a; --swatch-accent: #18222e" aria-hidden="true"></span>
+              <span class="livery-name">Viper Volt</span>
+              <span class="livery-status">150 CR</span>
+            </button>
+
+            <button
+              class="livery-btn"
+              type="button"
+              data-livery="crimson-tide"
+              data-state="buyable"
+              aria-pressed="false"
+            >
+              <span class="livery-chip" style="--swatch-main: #e6223a; --swatch-accent: #ffd036" aria-hidden="true"></span>
+              <span class="livery-name">Crimson Tide</span>
+              <span class="livery-status">200 CR</span>
+            </button>
+
+            <button
+              class="livery-btn"
+              type="button"
+              data-livery="midnight-gold"
+              data-state="locked"
+              aria-pressed="false"
+              disabled
+            >
+              <span class="livery-chip" style="--swatch-main: #1c2433; --swatch-accent: #ffd036" aria-hidden="true"></span>
+              <span class="livery-name">Midnight Gold</span>
+              <span class="livery-status">300 CR</span>
+            </button>
+          </div>
+        </section>
 
         <div class="garage-grid" aria-label="Jet-ski upgrades">
           <article class="upgrade-card" data-stat="acceleration">
@@ -175,6 +321,7 @@
       <div class="finish-card">
         <div class="finish-header">
           <div class="title-badge finish-badge">RACE COMPLETE</div>
+          <div id="finish-track" class="finish-track is-hidden"></div>
           <h2 id="finish-rank" class="finish-rank">1ST PLACE</h2>
         </div>
 

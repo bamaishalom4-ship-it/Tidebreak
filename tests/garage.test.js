@@ -10,6 +10,9 @@ import {
   getUpgradeCost,
   purchaseUpgrade,
   saveGarageState,
+  selectOrUnlockLivery,
+  setMuted,
+  setSelectedTrack,
 } from '../src/garage.js';
 
 function createMockStorage(initial = {}) {
@@ -53,7 +56,14 @@ test('createGarageState initializes defaults and restores/sanitizes persisted st
   assert.equal(saveGarageState(saved, storage, CONFIG.garage), true);
 
   const loaded = createGarageState(storage, CONFIG.garage);
-  assert.deepEqual(loaded, saved);
+  assert.deepEqual(loaded, {
+    ...saved,
+    selectedLivery: CONFIG.garage.defaultLivery,
+    unlockedLiveries: [CONFIG.garage.defaultLivery],
+    selectedTrackId: CONFIG.garage.defaultTrackId,
+    bestTimesByTrack: {},
+    muted: false,
+  });
 
   // Corrupt JSON falls back cleanly to defaults
   const corruptStorage = createMockStorage({
@@ -224,4 +234,164 @@ test('purchased garage upgrades feed directly into computeBoatStats and improve 
   assert.ok(upgradedStats.driftGrip > stockStats.driftGrip);
   assert.ok(upgradedStats.boostDuration > stockStats.boostDuration);
   assert.ok(upgradedStats.boostCooldown < stockStats.boostCooldown);
+});
+
+test('selectOrUnlockLivery handles free default equip, paid unlock, free re-equip, insufficient credits, and persistence', () => {
+  const storage = createMockStorage();
+  const s0 = createGarageState(storage, CONFIG.garage); // 250 CR, solar-flare unlocked
+
+  // Free default equip
+  const equipDefault = selectOrUnlockLivery(s0, 'solar-flare', CONFIG.liveries, CONFIG.garage, storage);
+  assert.equal(equipDefault.ok, true);
+  assert.equal(equipDefault.unlocked, false);
+  assert.equal(equipDefault.cost, 0);
+  assert.equal(equipDefault.state.credits, 250);
+  assert.equal(equipDefault.state.selectedLivery, 'solar-flare');
+
+  // Purchase & unlock paid livery (glacier-pulse costs 100 CR)
+  const unlockPaid = selectOrUnlockLivery(
+    equipDefault.state,
+    'glacier-pulse',
+    CONFIG.liveries,
+    CONFIG.garage,
+    storage
+  );
+  assert.equal(unlockPaid.ok, true);
+  assert.equal(unlockPaid.unlocked, true);
+  assert.equal(unlockPaid.cost, 100);
+  assert.equal(unlockPaid.state.credits, 150);
+  assert.equal(unlockPaid.state.selectedLivery, 'glacier-pulse');
+  assert.deepEqual(unlockPaid.state.unlockedLiveries, ['solar-flare', 'glacier-pulse']);
+
+  // Verify persistence
+  const reloaded = createGarageState(storage, CONFIG.garage);
+  assert.equal(reloaded.credits, 150);
+  assert.equal(reloaded.selectedLivery, 'glacier-pulse');
+  assert.deepEqual(reloaded.unlockedLiveries, ['solar-flare', 'glacier-pulse']);
+
+  // Switch back to solar-flare, then re-equip glacier-pulse for 0 CR without duplicating
+  const backToDefault = selectOrUnlockLivery(
+    unlockPaid.state,
+    'solar-flare',
+    CONFIG.liveries,
+    CONFIG.garage,
+    storage
+  );
+  assert.equal(backToDefault.ok, true);
+  assert.equal(backToDefault.unlocked, false);
+  assert.equal(backToDefault.cost, 0);
+  assert.equal(backToDefault.state.credits, 150);
+
+  const reEquipPaid = selectOrUnlockLivery(
+    backToDefault.state,
+    'glacier-pulse',
+    CONFIG.liveries,
+    CONFIG.garage,
+    storage
+  );
+  assert.equal(reEquipPaid.ok, true);
+  assert.equal(reEquipPaid.unlocked, false);
+  assert.equal(reEquipPaid.cost, 0);
+  assert.equal(reEquipPaid.state.credits, 150);
+  assert.equal(reEquipPaid.state.selectedLivery, 'glacier-pulse');
+  assert.deepEqual(reEquipPaid.state.unlockedLiveries, ['solar-flare', 'glacier-pulse']);
+
+  // Reject insufficient credits (midnight-gold costs 300 CR, only 150 CR available)
+  const tooExpensive = selectOrUnlockLivery(
+    reEquipPaid.state,
+    'midnight-gold',
+    CONFIG.liveries,
+    CONFIG.garage,
+    storage
+  );
+  assert.equal(tooExpensive.ok, false);
+  assert.equal(tooExpensive.unlocked, false);
+  assert.equal(tooExpensive.cost, 300);
+  assert.equal(tooExpensive.state.credits, 150);
+  assert.equal(tooExpensive.state.selectedLivery, 'glacier-pulse');
+  assert.equal(tooExpensive.state.unlockedLiveries.includes('midnight-gold'), false);
+
+  // Reject unknown livery
+  const unknown = selectOrUnlockLivery(
+    reEquipPaid.state,
+    'nonexistent-livery',
+    CONFIG.liveries,
+    CONFIG.garage,
+    storage
+  );
+  assert.equal(unknown.ok, false);
+  assert.equal(unknown.unlocked, false);
+  assert.equal(unknown.cost, null);
+});
+
+test('setSelectedTrack and setMuted update and persist preferences cleanly', () => {
+  const storage = createMockStorage();
+  const s0 = createGarageState(storage, CONFIG.garage);
+  assert.equal(s0.selectedTrackId, 'coral-bay');
+  assert.equal(s0.muted, false);
+
+  const s1 = setSelectedTrack(s0, 'storm-cove', CONFIG.garage, storage);
+  assert.equal(s1.selectedTrackId, 'storm-cove');
+  assert.equal(s0.selectedTrackId, 'coral-bay'); // non-mutating
+
+  const s2 = setMuted(s1, true, CONFIG.garage, storage);
+  assert.equal(s2.muted, true);
+  assert.equal(s1.muted, false); // non-mutating
+
+  const reloaded = createGarageState(storage, CONFIG.garage);
+  assert.equal(reloaded.selectedTrackId, 'storm-cove');
+  assert.equal(reloaded.muted, true);
+
+  const s3 = setMuted(reloaded, false, CONFIG.garage, storage);
+  assert.equal(s3.muted, false);
+  assert.equal(createGarageState(storage, CONFIG.garage).muted, false);
+});
+
+test('awardRaceCredits scales payout with rewardMultiplier and tracks per-track bestTimesByTrack', () => {
+  const storage = createMockStorage();
+  const s0 = createGarageState(storage, CONFIG.garage); // 250 CR
+
+  // 1st place (300) + 400 trick pts (100) = 400 base -> x1.3 on storm-cove = 520 CR
+  const out1 = awardRaceCredits(s0, 1, 400, 74.5, CONFIG.garage, storage, {
+    trackId: 'storm-cove',
+    rewardMultiplier: 1.3,
+  });
+  assert.equal(out1.reward.placementCredits, 300);
+  assert.equal(out1.reward.trickCredits, 100);
+  assert.equal(out1.reward.totalCredits, 520);
+  assert.equal(out1.state.credits, 250 + 520);
+  assert.equal(out1.state.bestTimesByTrack['storm-cove'], 74.5);
+  assert.equal(out1.state.bestRaceTime, 74.5);
+
+  // Slower run on storm-cove (82.0s) preserves 74.5s; Sunset Atoll x1.15 tracks independently
+  const out2 = awardRaceCredits(out1.state, 2, 0, 82.0, CONFIG.garage, storage, {
+    trackId: 'storm-cove',
+    rewardMultiplier: 1.3,
+  });
+  assert.equal(out2.reward.totalCredits, Math.round(200 * 1.3));
+  assert.equal(out2.state.bestTimesByTrack['storm-cove'], 74.5);
+
+  const out3 = awardRaceCredits(out2.state, 1, 0, 68.2, CONFIG.garage, storage, {
+    trackId: 'sunset-atoll',
+    rewardMultiplier: 1.15,
+  });
+  assert.equal(out3.reward.totalCredits, Math.round(300 * 1.15));
+  assert.equal(out3.state.bestTimesByTrack['storm-cove'], 74.5);
+  assert.equal(out3.state.bestTimesByTrack['sunset-atoll'], 68.2);
+  assert.equal(out3.state.bestRaceTime, 68.2);
+
+  // Faster storm-cove run updates storm-cove best without touching sunset-atoll
+  const out4 = awardRaceCredits(out3.state, 1, 0, 70.1, CONFIG.garage, storage, {
+    trackId: 'storm-cove',
+    rewardMultiplier: 1.3,
+  });
+  assert.equal(out4.state.bestTimesByTrack['storm-cove'], 70.1);
+  assert.equal(out4.state.bestTimesByTrack['sunset-atoll'], 68.2);
+  assert.equal(out4.state.bestRaceTime, 68.2);
+
+  const reloaded = createGarageState(storage, CONFIG.garage);
+  assert.deepEqual(reloaded.bestTimesByTrack, {
+    'storm-cove': 70.1,
+    'sunset-atoll': 68.2,
+  });
 });
