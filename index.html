@@ -18,16 +18,25 @@
     <!-- Start Screen Overlay -->
     <div id="start-screen" class="start-screen" role="dialog" aria-modal="true" aria-labelledby="game-title">
       <div class="start-card">
-        <div class="title-badge">ARCADE WAVE RUNNER</div>
+        <div class="start-top-row">
+          <div class="title-badge">CORAL BAY CIRCUIT</div>
+          <div id="start-credits" class="credits-pill" aria-label="Credits">250 CR</div>
+        </div>
+
         <h1 id="game-title" class="game-title">
           <span class="title-main">TIDEBREAK</span>
         </h1>
-        <p class="start-tagline">Carve the swell. Hit the boost. Own the bay.</p>
+        <p class="start-tagline">Carve the swell. Hit the ramps. Own the bay.</p>
 
-        <button id="play-btn" class="play-btn" type="button">
-          <span class="play-btn-icon" aria-hidden="true">&#9654;</span>
-          <span class="play-btn-label">PLAY</span>
-        </button>
+        <div class="start-actions">
+          <button id="play-btn" class="play-btn" type="button">
+            <span class="play-btn-icon" aria-hidden="true">&#9654;</span>
+            <span class="play-btn-label">RACE</span>
+          </button>
+          <button id="garage-btn" class="secondary-btn garage-btn" type="button">
+            <span class="btn-label">GARAGE</span>
+          </button>
+        </div>
 
         <div class="controls-hints" aria-label="Controls">
           <div class="hint-pill">
@@ -42,7 +51,163 @@
       </div>
     </div>
 
-    <!-- Gameplay HUD (hidden until Play is clicked) -->
+    <!-- Garage Overlay -->
+    <div
+      id="garage-screen"
+      class="overlay-screen garage-screen is-hidden"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="garage-title"
+      aria-hidden="true"
+    >
+      <div class="garage-card">
+        <header class="garage-header">
+          <div class="garage-title-group">
+            <h2 id="garage-title" class="garage-title">GARAGE</h2>
+            <div id="garage-credits" class="credits-pill" aria-label="Available credits">250 CR</div>
+          </div>
+          <div class="garage-header-actions">
+            <button id="garage-close-btn" class="secondary-btn compact-btn" type="button">BACK</button>
+            <button id="garage-race-btn" class="play-btn compact-btn" type="button">
+              <span class="play-btn-icon" aria-hidden="true">&#9654;</span>
+              <span>RACE</span>
+            </button>
+          </div>
+        </header>
+
+        <div class="garage-grid" aria-label="Jet-ski upgrades">
+          <article class="upgrade-card" data-stat="acceleration">
+            <div class="upgrade-card-top">
+              <span class="upgrade-name">ACCELERATION</span>
+              <span class="upgrade-level">LV 0/5</span>
+            </div>
+            <div class="upgrade-pips" aria-label="Acceleration level">
+              <span class="pip"></span>
+              <span class="pip"></span>
+              <span class="pip"></span>
+              <span class="pip"></span>
+              <span class="pip"></span>
+            </div>
+            <div class="upgrade-card-bottom">
+              <div class="upgrade-info">
+                <span class="upgrade-bonus">+0% ACCEL</span>
+                <span class="upgrade-desc">Faster launch &amp; recovery</span>
+              </div>
+              <button class="upgrade-buy-btn" type="button" data-stat="acceleration">150 CR</button>
+            </div>
+          </article>
+
+          <article class="upgrade-card" data-stat="topSpeed">
+            <div class="upgrade-card-top">
+              <span class="upgrade-name">TOP SPEED</span>
+              <span class="upgrade-level">LV 0/5</span>
+            </div>
+            <div class="upgrade-pips" aria-label="Top speed level">
+              <span class="pip"></span>
+              <span class="pip"></span>
+              <span class="pip"></span>
+              <span class="pip"></span>
+              <span class="pip"></span>
+            </div>
+            <div class="upgrade-card-bottom">
+              <div class="upgrade-info">
+                <span class="upgrade-bonus">+0% SPEED</span>
+                <span class="upgrade-desc">Higher cruise &amp; boost cap</span>
+              </div>
+              <button class="upgrade-buy-btn" type="button" data-stat="topSpeed">150 CR</button>
+            </div>
+          </article>
+
+          <article class="upgrade-card" data-stat="handling">
+            <div class="upgrade-card-top">
+              <span class="upgrade-name">HANDLING</span>
+              <span class="upgrade-level">LV 0/5</span>
+            </div>
+            <div class="upgrade-pips" aria-label="Handling level">
+              <span class="pip"></span>
+              <span class="pip"></span>
+              <span class="pip"></span>
+              <span class="pip"></span>
+              <span class="pip"></span>
+            </div>
+            <div class="upgrade-card-bottom">
+              <div class="upgrade-info">
+                <span class="upgrade-bonus">+0% CARVE</span>
+                <span class="upgrade-desc">Sharper turns &amp; drift grip</span>
+              </div>
+              <button class="upgrade-buy-btn" type="button" data-stat="handling">150 CR</button>
+            </div>
+          </article>
+
+          <article class="upgrade-card" data-stat="boost">
+            <div class="upgrade-card-top">
+              <span class="upgrade-name">BOOST SYSTEM</span>
+              <span class="upgrade-level">LV 0/5</span>
+            </div>
+            <div class="upgrade-pips" aria-label="Boost system level">
+              <span class="pip"></span>
+              <span class="pip"></span>
+              <span class="pip"></span>
+              <span class="pip"></span>
+              <span class="pip"></span>
+            </div>
+            <div class="upgrade-card-bottom">
+              <div class="upgrade-info">
+                <span class="upgrade-bonus">+0% BOOST</span>
+                <span class="upgrade-desc">Stronger burst &amp; faster recharge</span>
+              </div>
+              <button class="upgrade-buy-btn" type="button" data-stat="boost">150 CR</button>
+            </div>
+          </article>
+        </div>
+      </div>
+    </div>
+
+    <!-- Finish Overlay -->
+    <div
+      id="finish-screen"
+      class="overlay-screen finish-screen is-hidden"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="finish-rank"
+      aria-hidden="true"
+    >
+      <div class="finish-card">
+        <div class="finish-header">
+          <div class="title-badge finish-badge">RACE COMPLETE</div>
+          <h2 id="finish-rank" class="finish-rank">1ST PLACE</h2>
+        </div>
+
+        <div class="finish-stats">
+          <div class="finish-stat">
+            <span class="finish-stat-label">RACE TIME</span>
+            <span id="finish-time" class="finish-stat-value">00:00.0</span>
+          </div>
+          <div class="finish-stat">
+            <span class="finish-stat-label">TRICK SCORE</span>
+            <span id="finish-score" class="finish-stat-value">0 PTS</span>
+          </div>
+          <div class="finish-stat">
+            <span class="finish-stat-label">CREDITS EARNED</span>
+            <span id="finish-reward" class="finish-stat-value is-reward">+0 CR</span>
+          </div>
+          <div class="finish-stat">
+            <span class="finish-stat-label">TOTAL CREDITS</span>
+            <span id="finish-credits" class="finish-stat-value is-credits">250 CR</span>
+          </div>
+        </div>
+
+        <div class="finish-actions">
+          <button id="race-again-btn" class="play-btn compact-btn" type="button">
+            <span class="play-btn-icon" aria-hidden="true">&#9654;</span>
+            <span>RACE AGAIN</span>
+          </button>
+          <button id="finish-garage-btn" class="secondary-btn compact-btn" type="button">GARAGE</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Gameplay HUD (hidden until Race starts) -->
     <div id="hud" class="hud is-hidden" aria-hidden="true">
       <!-- Top Telemetry Bar -->
       <header class="hud-top">
@@ -50,6 +215,42 @@
           <div class="speed-readout">
             <span id="speed-value" class="speed-value">0</span>
             <span class="speed-unit">KM/H</span>
+          </div>
+        </div>
+
+        <div class="hud-center-stack">
+          <div class="hud-panel race-bar" aria-label="Race telemetry">
+            <div class="race-stat race-stat-rank">
+              <span class="race-stat-key">POS</span>
+              <span id="rank-value" class="race-stat-val" data-rank="1">1ST/4</span>
+            </div>
+            <span class="race-sep" aria-hidden="true"></span>
+            <div class="race-stat race-stat-lap">
+              <span id="lap-value" class="race-stat-val">LAP 1/3</span>
+            </div>
+            <span class="race-sep" aria-hidden="true"></span>
+            <div class="race-stat race-stat-timer">
+              <span id="timer-value" class="race-stat-val">00:00.0</span>
+            </div>
+            <span class="race-sep" aria-hidden="true"></span>
+            <div class="race-stat race-stat-score">
+              <span id="score-value" class="race-stat-val">0 PTS</span>
+            </div>
+          </div>
+
+          <div class="gate-compass" aria-label="Next checkpoint direction">
+            <span id="gate-arrow" class="gate-arrow" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none">
+                <path
+                  d="M12 3L19.5 19L12 15.2L4.5 19L12 3Z"
+                  fill="currentColor"
+                  stroke="currentColor"
+                  stroke-width="1.2"
+                  stroke-linejoin="round"
+                />
+              </svg>
+            </span>
+            <span class="gate-compass-label">NEXT GATE</span>
           </div>
         </div>
 
@@ -63,6 +264,9 @@
           </div>
         </div>
       </header>
+
+      <!-- Trick / Lap Callout Toast -->
+      <div id="trick-callout" class="trick-callout" data-kind="active" aria-live="polite"></div>
 
       <!-- Bottom Thumb Controls -->
       <div class="hud-controls">
@@ -101,7 +305,13 @@
 
         <!-- Right Thumb: Trick & Boost Buttons -->
         <div class="control-cluster control-right">
-          <button id="trick-btn" class="action-btn trick-btn" type="button" aria-label="Trick">
+          <button
+            id="trick-btn"
+            class="action-btn trick-btn"
+            type="button"
+            data-airborne="false"
+            aria-label="Trick"
+          >
             <span class="action-btn-title">TRICK</span>
             <span class="action-btn-sub">SPACE</span>
           </button>

@@ -93,9 +93,63 @@ export function createJetSkiState(overrides = {}) {
     boostReady: true,
     boostMeter: 1,
     tricksTriggered: 0,
+    vy: 0,
+    airborne: false,
+    airTime: 0,
+    onRamp: false,
+    activeTrick: null,
+    trickTimer: 0,
+    trickDuration: 0,
+    trickIndex: 0,
+    trickScore: 0,
+    lastTrickName: '',
+    lastTrickBonus: 0,
+    cleanLandings: 0,
+    trickSpinAngle: 0,
+    trickFlipAngle: 0,
+    trickRollAngle: 0,
+    trickCompletedInAir: null,
     ...overrides,
     stats,
   };
+}
+
+/**
+ * Trigger the next airborne trick move if the jet-ski is airborne and not already mid-trick.
+ * Pure JS — zero DOM or WebGL calls.
+ */
+export function triggerAirTrick(state, trickConfig = CONFIG.tricks) {
+  if (!state || !state.airborne || state.activeTrick) {
+    return { started: false, move: null };
+  }
+
+  const cfg = { ...CONFIG.tricks, ...(trickConfig || {}) };
+  const moves =
+    Array.isArray(cfg.moves) && cfg.moves.length > 0
+      ? cfg.moves
+      : CONFIG.tricks.moves;
+  if (!moves || moves.length === 0) {
+    return { started: false, move: null };
+  }
+
+  const minAirHeight = cfg.minAirHeight ?? 0.65;
+  const hasAirClearance = (state.y ?? 0) >= minAirHeight || (state.vy ?? 0) > -12;
+  if (!hasAirClearance) {
+    return { started: false, move: null };
+  }
+
+  const currentIdx = Math.max(0, Math.floor(state.trickIndex || 0));
+  const move = moves[currentIdx % moves.length];
+
+  state.activeTrick = move;
+  state.trickDuration = move.duration;
+  state.trickTimer = move.duration;
+  state.trickIndex = currentIdx + 1;
+  state.trickSpinAngle = 0;
+  state.trickFlipAngle = 0;
+  state.trickRollAngle = 0;
+
+  return { started: true, move };
 }
 
 /**
@@ -112,7 +166,8 @@ export function stepJetSkiPhysics(
   dt = 1 / 60,
   waveHeightFn = () => 0,
   time = 0,
-  config = CONFIG.jetski
+  config = CONFIG.jetski,
+  rampEvalFn = null
 ) {
   if (!Number.isFinite(dt) || dt <= 0) {
     return state;
@@ -178,6 +233,9 @@ export function stepJetSkiPhysics(
   }
 
   // 2. Steering smoothing & heading update
+  const isAirborne = Boolean(state.airborne);
+  const airSteerFactor = isAirborne ? (cfg.airSteerFactor ?? 0.32) : 1.0;
+
   const rawSteer = clamp(Number(input?.steer) || 0, -1, 1);
   const steerAlpha = 1 - Math.exp(-stats.steerSmoothing * dt);
   state.steerSmoothed += (rawSteer - state.steerSmoothed) * steerAlpha;
@@ -188,7 +246,8 @@ export function stepJetSkiPhysics(
     1
   );
   const turnResponsiveness = 0.72 + 0.28 * currentSpeedNorm;
-  state.yawRate = -state.steerSmoothed * stats.maxTurnRate * turnResponsiveness;
+  state.yawRate =
+    -state.steerSmoothed * stats.maxTurnRate * turnResponsiveness * airSteerFactor;
   state.heading += state.yawRate * dt;
 
   const forwardX = -Math.sin(state.heading);
@@ -213,7 +272,10 @@ export function stepJetSkiPhysics(
   const turnMagnitude = Math.abs(state.steerSmoothed);
 
   let nextSpeed = currentSpeed;
-  if (currentSpeed <= targetMaxSpeed) {
+  if (isAirborne) {
+    // Carry horizontal launch momentum cleanly through the air
+    nextSpeed = currentSpeed;
+  } else if (currentSpeed <= targetMaxSpeed) {
     const cornerScrub =
       currentSpeed * stats.cornerSpeedScrub * turnMagnitude * dt;
     nextSpeed = currentSpeed + activeAccel * dt - cornerScrub;
@@ -237,7 +299,8 @@ export function stepJetSkiPhysics(
     state.vx = desiredVx;
     state.vz = desiredVz;
   } else {
-    const gripAlpha = 1 - Math.exp(-stats.driftGrip * dt);
+    const effectiveGrip = stats.driftGrip * airSteerFactor;
+    const gripAlpha = 1 - Math.exp(-effectiveGrip * dt);
     const oldDirX = state.vx / currentSpeed;
     const oldDirZ = state.vz / currentSpeed;
 
@@ -250,8 +313,10 @@ export function stepJetSkiPhysics(
 
     if (blendedMag > 1e-5) {
       // Preserve speed with slight natural geometric slip scrub during sharp drifts
-      let finalSpeed = blendedMag + (nextSpeed - blendedMag) * 0.72;
-      if (currentSpeed <= targetMaxSpeed) {
+      let finalSpeed = isAirborne
+        ? nextSpeed
+        : blendedMag + (nextSpeed - blendedMag) * 0.72;
+      if (!isAirborne && currentSpeed <= targetMaxSpeed) {
         finalSpeed = Math.min(finalSpeed, targetMaxSpeed);
       }
       state.vx = (blendedVx / blendedMag) * finalSpeed;
@@ -263,7 +328,12 @@ export function stepJetSkiPhysics(
   }
 
   state.speed = Math.hypot(state.vx, state.vz);
-  if (!isBoostingThisStep && currentSpeed <= stats.baseMaxSpeed && state.speed > stats.baseMaxSpeed) {
+  if (
+    !isAirborne &&
+    !isBoostingThisStep &&
+    currentSpeed <= stats.baseMaxSpeed &&
+    state.speed > stats.baseMaxSpeed
+  ) {
     const scale = stats.baseMaxSpeed / state.speed;
     state.vx *= scale;
     state.vz *= scale;
@@ -274,7 +344,7 @@ export function stepJetSkiPhysics(
   state.x += state.vx * dt;
   state.z += state.vz * dt;
 
-  // 6. Hull heaving, pitching, and rolling over waves + carving bank
+  // 6. Hull heaving, ramp riding, airborne jump/tricks, and wave pitch/roll
   const sampleWave =
     typeof waveHeightFn === 'function'
       ? (px, pz) => waveHeightFn(px, pz, time)
@@ -291,12 +361,11 @@ export function stepJetSkiPhysics(
 
   const avgWaveHeight =
     (centerH * 2 + bowH + sternH + starboardH + portH) / 6;
-  const targetY = avgWaveHeight + cfg.rideHeightOffset;
+  const waterTargetY = avgWaveHeight + cfg.rideHeightOffset;
 
   // Positive pitch lifts bow (-Z) upward (+Y)
   const wavePitch = Math.atan2(bowH - sternH, 2 * halfL) * cfg.wavePitchScale;
   const boostPitch = isBoostingThisStep ? 0.045 : 0;
-  const targetPitch = wavePitch + boostPitch;
 
   // Positive roll lifts starboard (+X) upward; carving right (+steer) banks right (negative roll)
   const waveRoll =
@@ -304,37 +373,217 @@ export function stepJetSkiPhysics(
   const speedRatio = clamp(state.speed / Math.max(1, stats.baseMaxSpeed), 0, 1.2);
   const carveRoll =
     -state.steerSmoothed * stats.carveRollAngle * (0.35 + 0.65 * speedRatio);
-  const targetRoll = waveRoll + carveRoll;
 
   const heaveAlpha = 1 - Math.exp(-cfg.heaveSmoothing * dt);
   const pitchAlpha = 1 - Math.exp(-cfg.pitchSmoothing * dt);
   const rollAlpha = 1 - Math.exp(-cfg.rollSmoothing * dt);
 
-  state.y += (targetY - state.y) * heaveAlpha;
-  state.pitch += (targetPitch - state.pitch) * pitchAlpha;
-  state.roll += (targetRoll - state.roll) * rollAlpha;
+  if (!state.airborne) {
+    const rampHit =
+      typeof rampEvalFn === 'function'
+        ? rampEvalFn(state.x, state.z, state.vx, state.vz, time)
+        : null;
+
+    if (rampHit && rampHit.onRamp) {
+      const rampTargetY = rampHit.surfaceY + cfg.rideHeightOffset;
+      const rampHeaveAlpha = 1 - Math.exp(-Math.max(cfg.heaveSmoothing * 2.4, 24) * dt);
+      const rampPitchAlpha = 1 - Math.exp(-Math.max(cfg.pitchSmoothing * 1.8, 14) * dt);
+      const targetRampPitch = (rampHit.slopeAngle || 0) + boostPitch;
+
+      state.y += (rampTargetY - state.y) * rampHeaveAlpha;
+      state.pitch += (targetRampPitch - state.pitch) * rampPitchAlpha;
+      state.roll += (carveRoll * 0.45 - state.roll) * rollAlpha;
+
+      if (rampHit.nearLip && (rampHit.launchSpeedY || 0) > 0) {
+        state.y = Math.max(state.y, rampTargetY);
+        state.airborne = true;
+        state.vy = rampHit.launchSpeedY;
+        state.airTime = 0;
+        state.onRamp = false;
+        state.trickCompletedInAir = null;
+      } else {
+        state.onRamp = true;
+        state.vy = 0;
+      }
+    } else {
+      state.onRamp = false;
+      state.vy = 0;
+      const targetPitch = wavePitch + boostPitch;
+      const targetRoll = waveRoll + carveRoll;
+
+      state.y += (waterTargetY - state.y) * heaveAlpha;
+      state.pitch += (targetPitch - state.pitch) * pitchAlpha;
+      state.roll += (targetRoll - state.roll) * rollAlpha;
+    }
+  } else {
+    state.onRamp = false;
+
+    const gravity = cfg.gravity ?? CONFIG.jetski.gravity ?? 22.0;
+    state.vy -= gravity * dt;
+    state.y += state.vy * dt;
+    state.airTime = (state.airTime || 0) + dt;
+
+    // Gentle airborne pitch arc & roll attitude
+    const airPitchTarget = clamp(
+      Math.atan2(state.vy, Math.max(8, state.speed)) * 0.85,
+      -0.45,
+      0.55
+    );
+    const airAttitudeAlpha = 1 - Math.exp(-5.0 * dt);
+    state.pitch += (airPitchTarget - state.pitch) * airAttitudeAlpha;
+    state.roll += (carveRoll * 0.4 - state.roll) * airAttitudeAlpha;
+
+    // Initiate trick from input if airborne & idle
+    if (input?.trick && !state.activeTrick) {
+      triggerAirTrick(state, CONFIG.tricks);
+    }
+
+    // Advance active trick animation
+    let activeProgressBeforeClear = 0;
+    const activeMoveBeforeClear = state.activeTrick;
+    if (state.activeTrick) {
+      const duration = Math.max(
+        0.05,
+        state.trickDuration || state.activeTrick.duration || 0.65
+      );
+      state.trickTimer -= dt;
+      const p = clamp(1 - state.trickTimer / duration, 0, 1);
+      activeProgressBeforeClear = p;
+
+      const axis = state.activeTrick.axis;
+      if (axis === 'spin') {
+        state.trickSpinAngle = p * Math.PI * 2;
+        state.trickFlipAngle = 0;
+        state.trickRollAngle = 0;
+      } else if (axis === 'flip') {
+        state.trickSpinAngle = 0;
+        state.trickFlipAngle = p * Math.PI * 2;
+        state.trickRollAngle = 0;
+      } else if (axis === 'roll') {
+        state.trickSpinAngle = 0;
+        state.trickFlipAngle = 0;
+        state.trickRollAngle = p * Math.PI * 2;
+      } else if (axis === 'whip') {
+        state.trickSpinAngle = p * Math.PI * 2;
+        state.trickFlipAngle = Math.sin(p * Math.PI) * 0.3;
+        state.trickRollAngle = Math.sin(p * Math.PI) * 1.1;
+      } else {
+        state.trickSpinAngle = p * Math.PI * 2;
+        state.trickFlipAngle = 0;
+        state.trickRollAngle = 0;
+      }
+
+      if (state.trickTimer <= 0) {
+        state.trickCompletedInAir = state.activeTrick;
+        state.activeTrick = null;
+        state.trickTimer = 0;
+        state.trickDuration = 0;
+        state.trickSpinAngle = 0;
+        state.trickFlipAngle = 0;
+        state.trickRollAngle = 0;
+      }
+    }
+
+    // Splashdown detection
+    if (state.y <= waterTargetY && state.vy <= 0) {
+      state.airborne = false;
+      state.y = waterTargetY;
+      state.vy = 0;
+      state.onRamp = false;
+
+      const minCompletion = CONFIG.tricks.minLandingCompletion ?? 0.65;
+      let landedTrick = null;
+      let failedTrick = false;
+
+      if (state.trickCompletedInAir) {
+        landedTrick = state.trickCompletedInAir;
+      } else if (activeMoveBeforeClear) {
+        if (activeProgressBeforeClear >= minCompletion) {
+          landedTrick = activeMoveBeforeClear;
+        } else {
+          failedTrick = true;
+        }
+      }
+
+      if (landedTrick) {
+        const pts = landedTrick.points || 0;
+        state.trickScore = (state.trickScore || 0) + pts;
+        state.lastTrickName = landedTrick.name || '';
+        state.lastTrickBonus = pts;
+        state.cleanLandings = (state.cleanLandings || 0) + 1;
+
+        // Clean trick landing refills boost
+        state.boostCooldownTimer = 0;
+        state.boostReady = true;
+        if (!state.boostActive) {
+          state.boostMeter = 1;
+        }
+      } else if (failedTrick) {
+        const scrub = clamp(cfg.failedTrickScrub ?? 0.18, 0, 0.5);
+        const factor = 1 - scrub;
+        state.vx *= factor;
+        state.vz *= factor;
+        state.speed = Math.hypot(state.vx, state.vz);
+      } else {
+        const splashScrub = clamp(cfg.splashScrubFactor ?? 0.08, 0, 0.35);
+        if ((state.airTime || 0) > 0.25 && splashScrub > 0) {
+          const factor = 1 - splashScrub * 0.5;
+          state.vx *= factor;
+          state.vz *= factor;
+          state.speed = Math.hypot(state.vx, state.vz);
+        }
+      }
+
+      state.activeTrick = null;
+      state.trickCompletedInAir = null;
+      state.trickTimer = 0;
+      state.trickDuration = 0;
+      state.trickSpinAngle = 0;
+      state.trickFlipAngle = 0;
+      state.trickRollAngle = 0;
+    }
+  }
 
   return state;
 }
 
+const DEFAULT_JETSKI_PALETTE = {
+  hull: 0xff5a1f,
+  hullLower: 0xd93800,
+  accent: 0x00d9ff,
+  vest: 0x00c8f0,
+  helmet: 0xf6f9fc,
+};
+
 /**
  * Build a vibrant low-poly arcade jet-ski + rider mesh facing -Z.
+ * Accepts an optional color palette for rivals while keeping the iconic orange player default.
  */
-export function createJetSkiMesh(config = CONFIG) {
+export function createJetSkiMesh(config = CONFIG, palette = null) {
   void config;
+  const pal = {
+    ...DEFAULT_JETSKI_PALETTE,
+    ...(palette || {}),
+  };
+
   const group = new THREE.Group();
   group.name = 'JetSki';
   group.rotation.order = 'YXZ';
 
+  const bodyPivot = new THREE.Group();
+  bodyPivot.name = 'BodyPivot';
+  bodyPivot.rotation.order = 'YXZ';
+  group.add(bodyPivot);
+
   // Materials — bright sunlit low-poly palette
   const hullOrangeMat = new THREE.MeshStandardMaterial({
-    color: 0xff5a1f,
+    color: pal.hull,
     roughness: 0.32,
     metalness: 0.08,
     flatShading: true,
   });
   const hullLowerMat = new THREE.MeshStandardMaterial({
-    color: 0xd93800,
+    color: pal.hullLower,
     roughness: 0.4,
     metalness: 0.05,
     flatShading: true,
@@ -346,7 +595,7 @@ export function createJetSkiMesh(config = CONFIG) {
     flatShading: true,
   });
   const accentCyanMat = new THREE.MeshStandardMaterial({
-    color: 0x00d9ff,
+    color: pal.accent,
     roughness: 0.3,
     metalness: 0.15,
     flatShading: true,
@@ -385,7 +634,7 @@ export function createJetSkiMesh(config = CONFIG) {
   const keel = new THREE.Mesh(keelGeo, hullLowerMat);
   keel.scale.set(1.18, 0.56, 1.0);
   keel.position.set(0, -0.02, 0.15);
-  group.add(keel);
+  bodyPivot.add(keel);
 
   // --- Main upper hull deck ---
   const mainDeck = new THREE.Mesh(
@@ -393,7 +642,7 @@ export function createJetSkiMesh(config = CONFIG) {
     hullOrangeMat
   );
   mainDeck.position.set(0, 0.18, 0.18);
-  group.add(mainDeck);
+  bodyPivot.add(mainDeck);
 
   // --- Tapered bow / nose prow pointing toward -Z ---
   const noseGeo = new THREE.ConeGeometry(0.68, 1.35, 4);
@@ -402,7 +651,7 @@ export function createJetSkiMesh(config = CONFIG) {
   const nose = new THREE.Mesh(noseGeo, hullOrangeMat);
   nose.scale.set(1.18, 0.44, 1.0);
   nose.position.set(0, 0.16, -1.35);
-  group.add(nose);
+  bodyPivot.add(nose);
 
   // Lower nose V-keel continuation
   const noseKeelGeo = new THREE.ConeGeometry(0.54, 1.25, 4);
@@ -411,7 +660,7 @@ export function createJetSkiMesh(config = CONFIG) {
   const noseKeel = new THREE.Mesh(noseKeelGeo, hullLowerMat);
   noseKeel.scale.set(1.05, 0.34, 1.0);
   noseKeel.position.set(0, 0.01, -1.28);
-  group.add(noseKeel);
+  bodyPivot.add(noseKeel);
 
   // --- Side sponsons & bumper rails ---
   for (const side of [-1, 1]) {
@@ -421,22 +670,22 @@ export function createJetSkiMesh(config = CONFIG) {
     );
     sponson.position.set(side * 0.62, 0.12, 0.25);
     sponson.rotation.z = side * -0.18;
-    group.add(sponson);
+    bodyPivot.add(sponson);
 
     const rubRail = new THREE.Mesh(
       new THREE.BoxGeometry(0.08, 0.09, 2.25),
       darkTrimMat
     );
     rubRail.position.set(side * 0.69, 0.18, 0.12);
-    group.add(rubRail);
+    bodyPivot.add(rubRail);
 
-    // Side cyan racing accent
+    // Side racing accent
     const flankStripe = new THREE.Mesh(
       new THREE.BoxGeometry(0.04, 0.08, 1.45),
       accentCyanMat
     );
     flankStripe.position.set(side * 0.66, 0.26, 0.05);
-    group.add(flankStripe);
+    bodyPivot.add(flankStripe);
 
     // Dark footwell deck pad
     const footwell = new THREE.Mesh(
@@ -444,7 +693,7 @@ export function createJetSkiMesh(config = CONFIG) {
       darkTrimMat
     );
     footwell.position.set(side * 0.42, 0.35, 0.48);
-    group.add(footwell);
+    bodyPivot.add(footwell);
   }
 
   // --- Sculpted front hood & racing stripe ---
@@ -454,7 +703,7 @@ export function createJetSkiMesh(config = CONFIG) {
   );
   hood.position.set(0, 0.42, -0.52);
   hood.rotation.x = 0.22;
-  group.add(hood);
+  bodyPivot.add(hood);
 
   const hoodStripe = new THREE.Mesh(
     new THREE.BoxGeometry(0.2, 0.04, 1.42),
@@ -462,7 +711,7 @@ export function createJetSkiMesh(config = CONFIG) {
   );
   hoodStripe.position.set(0, 0.54, -0.68);
   hoodStripe.rotation.x = 0.24;
-  group.add(hoodStripe);
+  bodyPivot.add(hoodStripe);
 
   // --- Tinted translucent windshield ---
   const windshield = new THREE.Mesh(
@@ -471,7 +720,7 @@ export function createJetSkiMesh(config = CONFIG) {
   );
   windshield.position.set(0, 0.68, -0.46);
   windshield.rotation.x = -0.62;
-  group.add(windshield);
+  bodyPivot.add(windshield);
 
   // --- Dark stepped seat & rear grab deck ---
   const seatBase = new THREE.Mesh(
@@ -479,7 +728,7 @@ export function createJetSkiMesh(config = CONFIG) {
     seatMat
   );
   seatBase.position.set(0, 0.44, 0.45);
-  group.add(seatBase);
+  bodyPivot.add(seatBase);
 
   const seatBolster = new THREE.Mesh(
     new THREE.BoxGeometry(0.42, 0.14, 0.36),
@@ -487,14 +736,14 @@ export function createJetSkiMesh(config = CONFIG) {
   );
   seatBolster.position.set(0, 0.54, 0.05);
   seatBolster.rotation.x = 0.25;
-  group.add(seatBolster);
+  bodyPivot.add(seatBolster);
 
   const rearDeck = new THREE.Mesh(
     new THREE.BoxGeometry(0.92, 0.14, 0.42),
     darkTrimMat
   );
   rearDeck.position.set(0, 0.28, 1.24);
-  group.add(rearDeck);
+  bodyPivot.add(rearDeck);
 
   // --- Steerable handlebars ---
   const handlebars = new THREE.Group();
@@ -537,14 +786,14 @@ export function createJetSkiMesh(config = CONFIG) {
     barEnd.position.set(side * 0.47, 0.06, 0.09);
     handlebars.add(barEnd);
   }
-  group.add(handlebars);
+  bodyPivot.add(handlebars);
 
   // --- Rear jet thruster & boost glow ---
   const nozzleOuterGeo = new THREE.CylinderGeometry(0.16, 0.2, 0.26, 8);
   nozzleOuterGeo.rotateX(Math.PI / 2);
   const nozzleOuter = new THREE.Mesh(nozzleOuterGeo, darkTrimMat);
   nozzleOuter.position.set(0, 0.1, 1.38);
-  group.add(nozzleOuter);
+  bodyPivot.add(nozzleOuter);
 
   const boostGlow = new THREE.Group();
   boostGlow.name = 'BoostGlow';
@@ -574,7 +823,7 @@ export function createJetSkiMesh(config = CONFIG) {
   boostGlow.add(outerFlame);
 
   boostGlow.visible = false;
-  group.add(boostGlow);
+  bodyPivot.add(boostGlow);
 
   // --- Stylized low-poly rider leaning forward ---
   const rider = new THREE.Group();
@@ -588,13 +837,13 @@ export function createJetSkiMesh(config = CONFIG) {
     flatShading: true,
   });
   const vestMat = new THREE.MeshStandardMaterial({
-    color: 0x00c8f0,
+    color: pal.vest,
     roughness: 0.45,
     metalness: 0.08,
     flatShading: true,
   });
   const helmetMat = new THREE.MeshStandardMaterial({
-    color: 0xf6f9fc,
+    color: pal.helmet,
     roughness: 0.25,
     metalness: 0.12,
     flatShading: true,
@@ -647,9 +896,10 @@ export function createJetSkiMesh(config = CONFIG) {
     rider.add(shin);
   }
 
-  group.add(rider);
+  bodyPivot.add(rider);
 
   group.userData = {
+    bodyPivot,
     handlebars,
     boostGlow,
     boostInnerMat: innerFlameMat,
@@ -661,7 +911,7 @@ export function createJetSkiMesh(config = CONFIG) {
 }
 
 /**
- * Sync the jet-ski 3D mesh group transform, handlebar twist, rider lean, and boost glow.
+ * Sync the jet-ski 3D mesh group transform, trick body pivot, handlebar twist, rider lean, and boost glow.
  */
 export function syncJetSkiMesh(meshGroup, state) {
   if (!meshGroup || !state) return;
@@ -673,8 +923,15 @@ export function syncJetSkiMesh(meshGroup, state) {
   meshGroup.rotation.z = state.roll;
 
   const steer = clamp(state.steerSmoothed || 0, -1, 1);
-  const { handlebars, boostGlow, boostInnerMat, boostOuterMat, rider } =
+  const { bodyPivot, handlebars, boostGlow, boostInnerMat, boostOuterMat, rider } =
     meshGroup.userData || {};
+
+  if (bodyPivot) {
+    bodyPivot.rotation.order = 'YXZ';
+    bodyPivot.rotation.y = state.trickSpinAngle || 0;
+    bodyPivot.rotation.x = state.trickFlipAngle || 0;
+    bodyPivot.rotation.z = state.trickRollAngle || 0;
+  }
 
   if (handlebars) {
     // Turning right (+steer) rotates handlebars clockwise from above (-Y)

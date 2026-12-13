@@ -1,8 +1,8 @@
 /**
- * Tidebreak — Central Configuration (all tunable parameters)
+ * Tidebreak — Central Configuration (Phase 1 + Phase 2)
  *
- * Structured so Phase 2+ systems (tracks/checkpoints, AI rivals, ramps/tricks,
- * and garage upgrades) can plug directly into these defaults.
+ * All tunable parameters for rendering, ocean waves, scenery, arcade physics,
+ * race track checkpoints, floating ramps & tricks, AI rivals, and the garage.
  */
 
 export const CONFIG = {
@@ -16,7 +16,7 @@ export const CONFIG = {
     skyColor: 0x72c8f2,
     horizonColor: 0xbfeaff,
     fogNear: 90,
-    fogFar: 340,
+    fogFar: 360,
     sunColor: 0xfff6dc,
     sunIntensity: 1.9,
     sunPosition: { x: 85, y: 110, z: 60 },
@@ -36,7 +36,7 @@ export const CONFIG = {
     wakeTrailLength: 18.0,
     /**
      * Sine-sum wave components shared identically between JS physics
-     * (getWaveHeight) and the water vertex shader.
+     * (getWaveHeight) and the water vertex/fragment shader.
      * Each wave: y += amplitude * sin(dirX * x * freq + dirZ * z * freq + time * speed + phase)
      */
     waves: [
@@ -57,19 +57,17 @@ export const CONFIG = {
       { x: -15, z: 165, radius: 21, height: 13, palms: 2, seed: 6 },
     ],
     buoys: [
-      { x: -18, z: -40, color: 0xff4d30 },
-      { x: 18, z: -40, color: 0xffc82e },
-      { x: -24, z: -95, color: 0xff4d30 },
-      { x: 24, z: -95, color: 0xffc82e },
-      { x: 45, z: -145, color: 0xff4d30 },
+      { x: -34, z: -40, color: 0xff4d30 },
+      { x: 34, z: -40, color: 0xffc82e },
+      { x: -38, z: -95, color: 0xff4d30 },
+      { x: 38, z: -95, color: 0xffc82e },
       { x: 75, z: -65, color: 0xffc82e },
-      { x: -55, z: -20, color: 0xff4d30 },
-      { x: -45, z: 45, color: 0xffc82e },
+      { x: -55, z: -25, color: 0xff4d30 },
     ],
   },
 
   /**
-   * Default garage upgrade levels (0..5 scale for Phase 2 Garage).
+   * Default garage upgrade levels (0..5 scale).
    * Level 0 = stock Phase 1 performance.
    */
   defaultUpgrades: {
@@ -109,6 +107,12 @@ export const CONFIG = {
     wavePitchScale: 0.85,
     waveRollScale: 0.55,
 
+    // Airborne jump & landing physics (Phase 2)
+    gravity: 22.0,
+    airSteerFactor: 0.32,
+    splashScrubFactor: 0.08,
+    failedTrickScrub: 0.18,
+
     // Phase 2 garage upgrade step multipliers per upgrade level (0..5)
     upgradePerLevel: {
       acceleration: 0.08, // +8% acceleration per level
@@ -116,6 +120,139 @@ export const CONFIG = {
       handling: 0.07, // +7% turn rate & grip per level
       boost: 0.08, // +8% boost speed bonus & -5% cooldown per level
     },
+  },
+
+  /**
+   * Phase 2: Closed-loop tropical bay circuit with checkpoint gates.
+   * Gate 0 is the Start/Finish arch; heading starts along -Z.
+   */
+  track: {
+    name: 'Coral Bay Circuit',
+    laps: 3,
+    gateWidth: 28,
+    gateCatchRadius: 18,
+    waypoints: [
+      { x: 0, z: -12 },
+      { x: 0, z: -78 },
+      { x: -10, z: -142 },
+      { x: 55, z: -165 },
+      { x: 142, z: -108 },
+      { x: 102, z: -18 },
+      { x: 75, z: 65 },
+      { x: 10, z: 105 },
+      { x: -65, z: 90 },
+      { x: -52, z: 26 },
+    ],
+    colors: {
+      activeGate: 0x00ffd0,
+      upcomingGate: 0xff6b2b,
+      finishGate: 0xffd12e,
+      pylonStripe: 0xf7fbff,
+    },
+  },
+
+  /**
+   * Phase 2: Floating jump ramps aligned with the racing circuit.
+   * Heading follows the same convention as jet-skis (0 = -Z forward).
+   */
+  ramps: [
+    { id: 'ramp-straight', x: 0, z: -48, heading: 0.0, length: 13, width: 8.5, height: 3.1, launchBoost: 1.15 },
+    { id: 'ramp-east', x: 122, z: -62, heading: 2.72, length: 13, width: 8.5, height: 3.2, launchBoost: 1.15 },
+    { id: 'ramp-south', x: 42, z: 86, heading: 1.02, length: 13, width: 8.5, height: 3.0, launchBoost: 1.12 },
+    { id: 'ramp-west', x: -58, z: 56, heading: -0.2, length: 12, width: 8.5, height: 2.9, launchBoost: 1.12 },
+  ],
+
+  /**
+   * Phase 2: Airborne trick definitions and rewards.
+   */
+  tricks: {
+    minAirHeight: 0.65,
+    minLandingCompletion: 0.65,
+    boostRefillRatio: 1.0, // Clean landing restores full boost ready
+    moves: [
+      { id: 'spin360', name: '360 SPIN', points: 250, duration: 0.62, axis: 'spin' },
+      { id: 'barrel', name: 'BARREL ROLL', points: 300, duration: 0.68, axis: 'roll' },
+      { id: 'backflip', name: 'BACKFLIP', points: 400, duration: 0.78, axis: 'flip' },
+      { id: 'whip', name: 'TIDAL WHIP', points: 350, duration: 0.65, axis: 'whip' },
+    ],
+  },
+
+  /**
+   * Phase 2: AI Rivals configuration.
+   */
+  rivals: {
+    lookAheadDist: 28,
+    steerGain: 1.55,
+    rubberBandMaxBoost: 1.06,
+    rubberBandMinScale: 0.92,
+    boostStraightThreshold: 0.22,
+    trickChance: 0.55,
+    roster: [
+      {
+        id: 'kai',
+        name: 'KAI',
+        startOffset: { x: -4.8, z: 2.0 },
+        laneOffset: -4.5,
+        skill: 0.96,
+        upgrades: { acceleration: 1, topSpeed: 1, handling: 1, boost: 1 },
+        palette: {
+          hull: 0x00c8ff,
+          hullLower: 0x0078b5,
+          accent: 0xffe64d,
+          vest: 0xff5a1f,
+          helmet: 0xf6f9fc,
+        },
+      },
+      {
+        id: 'mara',
+        name: 'MARA',
+        startOffset: { x: 4.8, z: 2.0 },
+        laneOffset: 4.5,
+        skill: 0.92,
+        upgrades: { acceleration: 1, topSpeed: 0, handling: 2, boost: 1 },
+        palette: {
+          hull: 0x5ae62e,
+          hullLower: 0x269918,
+          accent: 0xffffff,
+          vest: 0x162436,
+          helmet: 0xffe64d,
+        },
+      },
+      {
+        id: 'vex',
+        name: 'VEX',
+        startOffset: { x: 0, z: 6.5 },
+        laneOffset: 0.0,
+        skill: 1.01,
+        upgrades: { acceleration: 2, topSpeed: 1, handling: 1, boost: 2 },
+        palette: {
+          hull: 0xff2d7a,
+          hullLower: 0xb01252,
+          accent: 0x00f5d4,
+          vest: 0xf7fbff,
+          helmet: 0x161b26,
+        },
+      },
+    ],
+  },
+
+  /**
+   * Phase 2: Garage persistence, upgrade costs, and race rewards.
+   */
+  garage: {
+    storageKey: 'tidebreak_save_v1',
+    startingCredits: 250,
+    maxLevel: 5,
+    statOrder: ['acceleration', 'topSpeed', 'handling', 'boost'],
+    statMeta: {
+      acceleration: { label: 'Acceleration', short: 'ACCEL', desc: 'Faster launch & recovery' },
+      topSpeed: { label: 'Top Speed', short: 'SPEED', desc: 'Higher cruise & boost cap' },
+      handling: { label: 'Handling', short: 'CARVE', desc: 'Sharper turns & drift grip' },
+      boost: { label: 'Boost System', short: 'BOOST', desc: 'Stronger burst & faster recharge' },
+    },
+    upgradeCosts: [150, 250, 400, 600, 850],
+    placementRewards: [300, 200, 130, 80],
+    trickCreditRate: 0.25,
   },
 
   camera: {
@@ -149,12 +286,5 @@ export const CONFIG = {
     steerMaxDragPx: 68,
     tiltMaxDegrees: 28,
     tiltDeadzoneDegrees: 3.5,
-  },
-
-  // Phase 2 extension placeholders (read-only hooks in Phase 1)
-  phases: {
-    track: null, // Phase 2: spline + checkpoint gates
-    aiRivals: [], // Phase 2: AI jet-ski state array
-    ramps: [], // Phase 2: jump ramps for airborne trick windows
   },
 };

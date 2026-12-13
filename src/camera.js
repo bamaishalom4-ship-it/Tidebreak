@@ -25,6 +25,7 @@ export function createChaseCamera(aspect = 16 / 9, config = CONFIG.camera) {
   const desiredLook = new THREE.Vector3();
   const currentLook = new THREE.Vector3(0, cfg.lookAheadHeight, -cfg.lookAheadDistance);
   let lastFov = cfg.baseFov;
+  let airBlend = 0;
 
   function computeTargets(state) {
     const heading = state?.heading || 0;
@@ -47,10 +48,13 @@ export function createChaseCamera(aspect = 16 / 9, config = CONFIG.camera) {
       cfg.lateralLag * 1.4
     );
 
-    const followDist = cfg.followDistance + (state?.boostActive ? 0.45 : 0);
+    // Smoothly pull back and lift camera during ramp jumps so flips & ocean stay framed
+    const followDist =
+      cfg.followDistance + (state?.boostActive ? 0.45 : 0) + airBlend * 1.75;
+    const camHeightScale = 0.48 + airBlend * 0.24;
     const camY = Math.max(
       cfg.followHeight * 0.75,
-      y * 0.48 + cfg.followHeight
+      y * camHeightScale + cfg.followHeight + airBlend * 1.35
     );
 
     desiredPos.set(
@@ -59,15 +63,18 @@ export function createChaseCamera(aspect = 16 / 9, config = CONFIG.camera) {
       z - forwardZ * followDist + rightZ * lateralOffset
     );
 
+    const lookDist = cfg.lookAheadDistance + airBlend * 2.2;
+    const lookHeightScale = 0.35 + airBlend * 0.22;
     const lookTurnLead = steer * 1.1;
     desiredLook.set(
-      x + forwardX * cfg.lookAheadDistance + rightX * lookTurnLead,
-      y * 0.35 + cfg.lookAheadHeight,
-      z + forwardZ * cfg.lookAheadDistance + rightZ * lookTurnLead
+      x + forwardX * lookDist + rightX * lookTurnLead,
+      y * lookHeightScale + cfg.lookAheadHeight - airBlend * 0.3,
+      z + forwardZ * lookDist + rightZ * lookTurnLead
     );
   }
 
   function reset(state) {
+    airBlend = state?.airborne ? 1 : 0;
     computeTargets(state);
     camera.position.copy(desiredPos);
     currentLook.copy(desiredLook);
@@ -86,6 +93,11 @@ export function createChaseCamera(aspect = 16 / 9, config = CONFIG.camera) {
   function update(dt, state) {
     if (!Number.isFinite(dt) || dt <= 0 || !state) return;
 
+    const targetAirBlend = state.airborne ? 1 : state.onRamp ? 0.35 : 0;
+    const airRate = state.airborne ? 4.2 : 5.5;
+    const airAlpha = 1 - Math.exp(-airRate * dt);
+    airBlend += (targetAirBlend - airBlend) * airAlpha;
+
     computeTargets(state);
 
     const posAlpha = 1 - Math.exp(-cfg.positionSmoothing * dt);
@@ -96,7 +108,7 @@ export function createChaseCamera(aspect = 16 / 9, config = CONFIG.camera) {
     currentLook.lerp(desiredLook, lookAlpha);
     camera.lookAt(currentLook);
 
-    // Smooth speed-based FOV widening (baseFov -> maxFov)
+    // Smooth speed-based + airborne jump FOV widening (baseFov -> maxFov)
     const baseMax = state.stats?.baseMaxSpeed || CONFIG.jetski.baseMaxSpeed;
     const boostMax = state.stats?.boostMaxSpeed || CONFIG.jetski.boostMaxSpeed;
     const speed = Math.max(0, state.speed || 0);
@@ -108,7 +120,10 @@ export function createChaseCamera(aspect = 16 / 9, config = CONFIG.camera) {
       1
     );
     const speedT = clamp(
-      cruiseNorm * 0.55 + boostNorm * 0.45 + (state.boostActive ? 0.08 : 0),
+      cruiseNorm * 0.55 +
+        boostNorm * 0.45 +
+        (state.boostActive ? 0.08 : 0) +
+        airBlend * 0.22,
       0,
       1
     );

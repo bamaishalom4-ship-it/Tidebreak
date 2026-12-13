@@ -6,7 +6,9 @@ import {
   computeBoatStats,
   createJetSkiState,
   stepJetSkiPhysics,
+  triggerAirTrick,
 } from '../src/jetski.js';
+import { evaluateRampContact } from '../src/ramps.js';
 
 const FLAT_WATER = () => 0;
 
@@ -393,4 +395,175 @@ test('Phase 2 garage upgrades scale acceleration, topSpeed, handling, and boost 
     maxBoat.speed > stockBoat.speed + 5,
     `Expected upgraded boat (${maxBoat.speed}) to be much faster than stock (${stockBoat.speed})`
   );
+});
+
+test('triggerAirTrick requires airborne state, blocks double-trigger, and cycles through all trick moves', () => {
+  const state = createJetSkiState();
+
+  // Grounded boat cannot start an air trick
+  const grounded = triggerAirTrick(state, CONFIG.tricks);
+  assert.equal(grounded.started, false);
+  assert.equal(grounded.move, null);
+
+  // Airborne boat cycles through all configured moves in order
+  state.airborne = true;
+  state.y = 3.0;
+  state.vy = 6.0;
+
+  const seenNames = [];
+  for (let i = 0; i < CONFIG.tricks.moves.length; i += 1) {
+    const res = triggerAirTrick(state, CONFIG.tricks);
+    assert.equal(res.started, true);
+    assert.equal(res.move.name, CONFIG.tricks.moves[i].name);
+    assert.equal(state.activeTrick, res.move);
+    assert.equal(state.trickDuration, res.move.duration);
+    seenNames.push(res.move.name);
+
+    // Calling again while activeTrick is still running must not start another
+    const dup = triggerAirTrick(state, CONFIG.tricks);
+    assert.equal(dup.started, false);
+    assert.equal(dup.move, null);
+
+    // Clear activeTrick to test next cycle entry
+    state.activeTrick = null;
+  }
+
+  assert.deepEqual(
+    seenNames,
+    CONFIG.tricks.moves.map((m) => m.name)
+  );
+});
+
+test('ramp launch -> airborne gravity -> triggerAirTrick -> clean landing awards score and refills boost', () => {
+  const ramp = CONFIG.ramps[0]; // x=0, z=-48, heading=0, length=13, height=3.1
+  const dt = 1 / 60;
+  const rampEvalFn = (x, z, vx, vz) =>
+    evaluateRampContact(x, z, vx, vz, [ramp], 0);
+
+  // Start approaching the ramp at cruise speed with boost on cooldown
+  const state = createJetSkiState({
+    x: 0,
+    z: -34,
+    y: CONFIG.jetski.rideHeightOffset,
+    heading: 0,
+    speed: 26,
+    vx: 0,
+    vz: -26,
+    boostActive: false,
+    boostReady: false,
+    boostCooldownTimer: 4.0,
+    boostMeter: 0.2,
+  });
+
+  let t = 0;
+  let sawOnRamp = false;
+  let launched = false;
+  let peakY = state.y;
+  let trickStarted = null;
+  let sawTrickRotation = false;
+  let landed = false;
+
+  for (let i = 0; i < 240; i += 1) {
+    t += dt;
+    stepJetSkiPhysics(
+      state,
+      { steer: 0, boost: false },
+      dt,
+      FLAT_WATER,
+      t,
+      CONFIG.jetski,
+      rampEvalFn
+    );
+
+    if (state.onRamp) sawOnRamp = true;
+    if (state.y > peakY) peakY = state.y;
+
+    if (state.airborne && !launched) {
+      launched = true;
+      assert.ok(state.vy > 5, `Expected upward launch vy > 5, got ${state.vy}`);
+      // Trigger trick right after launch
+      const res = triggerAirTrick(state, CONFIG.tricks);
+      assert.equal(res.started, true);
+      trickStarted = res.move;
+    }
+
+    if (
+      state.airborne &&
+      (Math.abs(state.trickSpinAngle) > 0.1 ||
+        Math.abs(state.trickFlipAngle) > 0.1 ||
+        Math.abs(state.trickRollAngle) > 0.1)
+    ) {
+      sawTrickRotation = true;
+    }
+
+    if (launched && !state.airborne) {
+      landed = true;
+      break;
+    }
+  }
+
+  assert.equal(sawOnRamp, true, 'Expected boat to ride up the ramp before launching');
+  assert.equal(launched, true, 'Expected boat to launch airborne off the ramp lip');
+  assert.ok(peakY > ramp.height + 1.0, `Expected airborne arc peak above ramp height, got ${peakY}`);
+  assert.equal(sawTrickRotation, true, 'Expected trick animation angles to advance mid-air');
+  assert.equal(landed, true, 'Expected gravity to bring boat back down to splashdown');
+
+  // Clean landing rewards trick points + boost refill
+  assert.equal(state.trickScore, trickStarted.points);
+  assert.equal(state.lastTrickName, trickStarted.name);
+  assert.equal(state.lastTrickBonus, trickStarted.points);
+  assert.equal(state.cleanLandings, 1);
+  assert.equal(state.boostCooldownTimer, 0);
+  assert.equal(state.boostReady, true);
+  assert.equal(state.boostMeter, 1);
+  assert.equal(state.activeTrick, null);
+  assert.equal(state.trickSpinAngle, 0);
+  assert.equal(state.trickFlipAngle, 0);
+  assert.equal(state.trickRollAngle, 0);
+});
+
+test('early splashdown mid-trick grants no bonus, does not refill boost, and scrubs speed', () => {
+  const dt = 1 / 60;
+  const initialSpeed = 26;
+
+  // Airborne just above water descending rapidly so trick cannot reach minLandingCompletion
+  const state = createJetSkiState({
+    x: 0,
+    z: -100,
+    y: 1.0,
+    vy: -6.0,
+    heading: 0,
+    speed: initialSpeed,
+    vx: 0,
+    vz: -initialSpeed,
+    airborne: true,
+    airTime: 0.4,
+    boostActive: false,
+    boostReady: false,
+    boostCooldownTimer: 3.5,
+    boostMeter: 0.3,
+  });
+
+  const trickRes = triggerAirTrick(state, CONFIG.tricks);
+  assert.equal(trickRes.started, true);
+
+  let t = 0;
+  for (let i = 0; i < 60 && state.airborne; i += 1) {
+    t += dt;
+    stepJetSkiPhysics(state, { steer: 0, boost: false }, dt, FLAT_WATER, t, CONFIG.jetski);
+  }
+
+  assert.equal(state.airborne, false, 'Expected splashdown');
+  assert.equal(state.trickScore, 0, 'Early splashdown must not award trick points');
+  assert.equal(state.cleanLandings, 0, 'Early splashdown must not increment cleanLandings');
+  assert.equal(state.boostReady, false, 'Early splashdown must not refill boost');
+  assert.ok(state.boostCooldownTimer > 2.5, 'Boost cooldown should keep ticking normally');
+  assert.ok(
+    state.speed < initialSpeed * 0.9,
+    `Expected failedTrickScrub speed penalty from ${initialSpeed}, got ${state.speed}`
+  );
+  assert.equal(state.activeTrick, null);
+  assert.equal(state.trickSpinAngle, 0);
+  assert.equal(state.trickFlipAngle, 0);
+  assert.equal(state.trickRollAngle, 0);
 });
